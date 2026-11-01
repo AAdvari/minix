@@ -12,6 +12,7 @@ from .entities import OidcUserEntity
 
 OIDC_USERS_TABLE = OidcUserEntity.__table__
 from .repositories import OidcUserRepository
-from .services import OidcUserService, OidcDiscovery
+from .errors import OidcError, OidcTokenRevoked, OidcExchangeDenied, OidcUnavailable
+from .services import OidcUserService, OidcDiscovery, OidcTokenClient, TokenSet
 from .controllers import OidcController
 from .module import OidcModule

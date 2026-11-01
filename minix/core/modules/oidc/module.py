@@ -1,7 +1,7 @@
 from minix.core.module import BusinessModule
 from minix.core.modules.oidc.entities import OidcUserEntity
 from minix.core.modules.oidc.repositories import OidcUserRepository
-from minix.core.modules.oidc.services import OidcUserService, OidcDiscovery
+from minix.core.modules.oidc.services import OidcUserService, OidcDiscovery, OidcTokenClient
 from minix.core.modules.oidc.controllers import OidcController
 
 # OIDC single sign-on module. Include alongside the core `auth` module and set
@@ -12,5 +12,6 @@ OidcModule = (
     BusinessModule('oidc_module')
         .add_binding(OidcUserEntity, OidcUserRepository, OidcUserService)
         .add_helper_service(OidcDiscovery)
+        .add_helper_service(OidcTokenClient)
         .add_controller(OidcController)
     )
