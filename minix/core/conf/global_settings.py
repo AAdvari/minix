@@ -125,7 +125,7 @@ MLFLOW_TRACKING_URL = env("MLFLOW_TRACKING_URL", "http://localhost:5000")
 PYTHON_VERSION = env("PYTHON_VERSION", "3.11")
 
 # ---------------------------------------------------------------------------
-# OIDC (optional auth module)
+# OIDC (OidcModule; independent of the core auth module)
 # ---------------------------------------------------------------------------
 OIDC_ISSUER = env("OIDC_ISSUER", "")
 OIDC_CLIENT_ID = env("OIDC_CLIENT_ID", "")
@@ -145,4 +145,4 @@ OIDC_COOKIE_SECURE = env("OIDC_COOKIE_SECURE", True, strict=False)
 OIDC_ALLOWED_REDIRECT_HOSTS = env("OIDC_ALLOWED_REDIRECT_HOSTS", "")
 OIDC_ALGORITHMS = env("OIDC_ALGORITHMS", "RS256,ES256,PS256")
 OIDC_AUTO_CREATE_TABLE = env("OIDC_AUTO_CREATE_TABLE", True, strict=False)
-OIDC_TENANT_CLAIM = env("OIDC_TENANT_CLAIM", "organization")
+OIDC_TENANT_CLAIM = env("OIDC_TENANT_CLAIM", "organization")  # "none" disables tenants

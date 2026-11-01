@@ -16,3 +16,13 @@
 - `OidcTokenClient`: client credentials, refresh, RFC 8693 exchange, revoke; `TokenSet` and `OidcError` family.
 - `OidcLoginHook` extension point.
 - `resolve_identity(request, fallbacks)` composing OIDC with an app's own auth.
+- Async `OidcLoginHook.on_login` implementations are awaited.
+
+### Upgrade notes
+- Tenant resolution is on by default (`OIDC_TENANT_CLAIM=organization`): users with several organizations get 400 `organization_selection_required` unless they send `X-Organization`, and 403 `organization_not_in_token` for an organization they do not belong to. Disable with `OIDC_TENANT_CLAIM=none`. Organization ids starting with `user:` are ignored.
+- Signing algorithms are pinned: `none` and `HS*` tokens are rejected; any algorithm other than `RS256`, `ES256`, `PS256` must be listed in `OIDC_ALGORITHMS`.
+- With `OIDC_AUTO_CREATE_TABLE=true` (default) the `oidc_users` table is created at startup, so a database outage at boot fails startup.
+- ID tokens at the login callback are now checked against `OIDC_CLIENT_ID` (not `OIDC_AUDIENCE`), so an API-only `OIDC_AUDIENCE` no longer breaks browser login.
+- `resolve_oidc_context` (and `resolve_identity`) can raise `HTTPException` 400/403 for organization selection; callers outside FastAPI dependencies must handle it.
+- Session cookies are decoded as HS256 only and must carry `exp` (all cookies minix issues do).
+- `OidcTokenClient` treats 3xx IdP responses as `OidcUnavailable`.
