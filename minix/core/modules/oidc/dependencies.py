@@ -1,5 +1,9 @@
+import base64
+import json
 import time
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 from fastapi import HTTPException, Request, Security
 from fastapi.security import HTTPBearer
@@ -114,6 +118,52 @@ async def _context_from_claims(
     )
 
 
+def _bearer_token(request: Request) -> str | None:
+    auth_header = request.headers.get("Authorization", "")
+    if auth_header.lower().startswith("bearer "):
+        return auth_header[7:].strip()
+    return None
+
+
+def _unverified_issuer(token: str) -> str | None:
+    """Read ``iss`` from the JWT payload WITHOUT verifying the signature.
+
+    Only used to route a bearer to the right resolver; never to trust it.
+    """
+    try:
+        payload = token.split(".")[1]
+        payload += "=" * (-len(payload) % 4)
+        iss = json.loads(base64.urlsafe_b64decode(payload)).get("iss")
+    except Exception:
+        return None
+    return iss if isinstance(iss, str) else None
+
+
+def _same_issuer(a: str | None, b: str | None) -> bool:
+    return a is not None and b is not None and a.rstrip("/") == b.rstrip("/")
+
+
+async def _context_from_bearer(token: str, discovery, selected_org) -> OidcContext | None:
+    try:
+        claims = await run_in_threadpool(discovery.verify_jwt, token)
+    except ValueError:
+        return None
+    return await _context_from_claims(claims, discovery.config, selected_org)
+
+
+async def _context_from_cookie(request: Request, config, selected_org) -> OidcContext | None:
+    cookie = request.cookies.get(config.session_cookie_name)
+    if not (cookie and config.session_secret):
+        return None
+    from minix.core.modules.oidc.session import decode_session
+
+    try:
+        claims = decode_session(config.session_secret, cookie)
+    except Exception:
+        return None
+    return await _context_from_claims(claims, config, selected_org, from_session=True)
+
+
 async def resolve_oidc_context(request: Request) -> OidcContext | None:
     """Return the OIDC identity on the request, or ``None`` if unauthenticated.
 
@@ -123,29 +173,39 @@ async def resolve_oidc_context(request: Request) -> OidcContext | None:
     discovery = _discovery()
     if discovery is None:
         return None
-    config = discovery.config
-
     selected_org = request.headers.get("X-Organization")
 
-    auth_header = request.headers.get("Authorization", "")
-    if auth_header.lower().startswith("bearer "):
-        token = auth_header[7:].strip()
-        try:
-            claims = await run_in_threadpool(discovery.verify_jwt, token)
-        except ValueError:
-            return None
-        return await _context_from_claims(claims, config, selected_org)
+    token = _bearer_token(request)
+    if token is not None:
+        return await _context_from_bearer(token, discovery, selected_org)
+    return await _context_from_cookie(request, discovery.config, selected_org)
 
-    cookie = request.cookies.get(config.session_cookie_name)
-    if cookie and config.session_secret:
-        from minix.core.modules.oidc.session import decode_session
 
-        try:
-            claims = decode_session(config.session_secret, cookie)
-        except Exception:
-            return None
-        return await _context_from_claims(claims, config, selected_org, from_session=True)
+async def resolve_identity(
+    request: Request,
+    fallbacks: Sequence[Callable[[Request], Awaitable[Any | None]]] = (),
+) -> "OidcContext | Any | None":
+    """Compose OIDC with an app's own auth.
 
+    Order: bearer whose unverified ``iss`` is the configured issuer (invalid ->
+    ``None``, no fallbacks), the minix session cookie, then each fallback in
+    order. A bearer with a different/unreadable issuer only skips the OIDC
+    bearer step, so the app's own JWTs reach its fallbacks.
+    """
+    discovery = _discovery()
+    if discovery is not None:
+        config = discovery.config
+        selected_org = request.headers.get("X-Organization")
+        token = _bearer_token(request)
+        if token is not None and _same_issuer(_unverified_issuer(token), config.issuer):
+            return await _context_from_bearer(token, discovery, selected_org)
+        context = await _context_from_cookie(request, config, selected_org)
+        if context is not None:
+            return context
+    for fallback in fallbacks:
+        result = await fallback(request)
+        if result is not None:
+            return result
     return None
 
 

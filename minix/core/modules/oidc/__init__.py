@@ -4,9 +4,11 @@ from .dependencies import (
     OidcContext,
     get_oidc_user,
     resolve_oidc_context,
+    resolve_identity,
     RequireOidcRole,
     extract_roles,
 )
+from .hooks import OidcLoginHook
 from .tenant import Tenant, resolve_tenant
 from .entities import OidcUserEntity
 

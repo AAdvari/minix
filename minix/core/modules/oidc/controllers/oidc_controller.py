@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from minix.core.controller import Controller
 from minix.core.registry import Registry
 from minix.core.modules.oidc.dependencies import extract_roles
+from minix.core.modules.oidc.hooks import OidcLoginHook
 from minix.core.modules.oidc.session import encode_session, decode_session
 from minix.core.modules.oidc.services.oidc_discovery_service import OidcDiscovery
 from minix.core.modules.oidc.services.oidc_user_service import OidcUserService
@@ -122,6 +123,15 @@ class OidcController(Controller):
         if not id_token:
             raise HTTPException(status_code=400, detail="IdP did not return an id_token.")
         claims = discovery.verify_jwt(id_token)
+
+        hook = Registry().get(OidcLoginHook)
+        if hook is not None:
+            try:
+                hook.on_login(claims, token_resp)
+            except Exception:
+                # Never interpolate claims/token_resp: they may hold refresh tokens.
+                logger.exception("OIDC login hook failed")
+                raise HTTPException(status_code=500, detail="Login could not be completed.")
 
         sub = claims.get("sub")
         email = claims.get("email")
