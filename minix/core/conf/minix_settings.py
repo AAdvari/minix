@@ -142,4 +142,8 @@ def exports_from_config(cfg: Any) -> dict[str, Any]:
         "OIDC_SESSION_COOKIE": _get(cfg, "oidc_session_cookie", "minix_session"),
         "OIDC_SESSION_TTL": _get(cfg, "oidc_session_ttl", 28800),
         "OIDC_COOKIE_SECURE": _get(cfg, "oidc_cookie_secure", True),
+        "OIDC_ALLOWED_REDIRECT_HOSTS": _get(cfg, "oidc_allowed_redirect_hosts", ""),
+        "OIDC_ALGORITHMS": _get(cfg, "oidc_algorithms", "RS256,ES256,PS256"),
+        "OIDC_AUTO_CREATE_TABLE": _get(cfg, "oidc_auto_create_table", True),
+        "OIDC_TENANT_CLAIM": _get(cfg, "oidc_tenant_claim", "organization"),
     }

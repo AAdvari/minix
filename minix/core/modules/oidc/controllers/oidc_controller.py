@@ -2,7 +2,7 @@ import base64
 import hashlib
 import logging
 import secrets
-from urllib.parse import urlencode
+from urllib.parse import unquote, urlencode, urlparse
 
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -25,6 +25,22 @@ def _pkce_pair() -> tuple[str, str]:
     digest = hashlib.sha256(verifier.encode("ascii")).digest()
     challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
     return verifier, challenge
+
+
+def safe_redirect(target: str | None, config) -> str:
+    """Return ``target`` only if it is a same-site path or an allow-listed host."""
+    fallback = config.post_login_redirect
+    if not target:
+        return fallback
+    decoded = unquote(target)
+    if "\\" in decoded or any(ord(c) < 32 for c in decoded):
+        return fallback
+    if decoded.startswith("/"):
+        return target if not decoded.startswith("//") else fallback
+    parsed = urlparse(decoded)
+    if parsed.scheme in ("http", "https") and parsed.hostname in config.allowed_redirect_hosts:
+        return target
+    return fallback
 
 
 class OidcController(Controller):
@@ -72,7 +88,7 @@ class OidcController(Controller):
         resp = RedirectResponse(url, status_code=302)
         flow = encode_session(
             config.session_secret,
-            {"cv": verifier, "st": state, "rd": redirect or config.post_login_redirect},
+            {"cv": verifier, "st": state, "rd": safe_redirect(redirect, config)},
             ttl_seconds=FLOW_TTL_SECONDS,
         )
         resp.set_cookie(
@@ -112,7 +128,7 @@ class OidcController(Controller):
 
         session = encode_session(
             config.session_secret,
-            {"sub": sub, "email": email, "name": name, "minix_role": role.value},
+            {"sub": sub, "email": email, "name": name, "minix_role": role},
             ttl_seconds=config.session_ttl_seconds,
         )
         resp = RedirectResponse(flow.get("rd") or config.post_login_redirect, status_code=302)
@@ -142,7 +158,7 @@ class OidcController(Controller):
     def logout(self, request: Request, redirect: str | None = None):
         config = self._discovery().config
         end_session = self._discovery().end_session_endpoint
-        target = redirect or config.post_login_redirect
+        target = safe_redirect(redirect, config)
         if end_session:
             params = {"client_id": config.client_id, "post_logout_redirect_uri": target}
             target = f"{end_session}?{urlencode(params)}"

@@ -8,6 +8,10 @@ from minix.core.conf import settings
 DEFAULT_ROLES = ("admin", "user", "service", "readonly")
 
 
+def _csv(raw) -> tuple[str, ...]:
+    return tuple(p.strip() for p in str(raw or "").split(",") if p.strip())
+
+
 def _default_role_map() -> dict:
     return {r: r for r in DEFAULT_ROLES}
 
@@ -38,6 +42,10 @@ class OidcConfig:
     session_cookie_name: str = "minix_session"
     session_ttl_seconds: int = 28800  # 8h
     cookie_secure: bool = True
+    allowed_redirect_hosts: tuple[str, ...] = ()
+    algorithms: tuple[str, ...] = ("RS256", "ES256", "PS256")
+    auto_create_table: bool = True
+    tenant_claim: str = "organization"
 
     @classmethod
     def from_env(cls) -> "OidcConfig":
@@ -74,6 +82,10 @@ class OidcConfig:
             session_cookie_name=settings.OIDC_SESSION_COOKIE or "minix_session",
             session_ttl_seconds=int(settings.OIDC_SESSION_TTL),
             cookie_secure=bool(settings.OIDC_COOKIE_SECURE),
+            allowed_redirect_hosts=_csv(settings.OIDC_ALLOWED_REDIRECT_HOSTS),
+            algorithms=_csv(settings.OIDC_ALGORITHMS) or ("RS256", "ES256", "PS256"),
+            auto_create_table=bool(settings.OIDC_AUTO_CREATE_TABLE),
+            tenant_claim=settings.OIDC_TENANT_CLAIM or "organization",
         )
 
     def map_roles(self, roles: list[str]) -> str:

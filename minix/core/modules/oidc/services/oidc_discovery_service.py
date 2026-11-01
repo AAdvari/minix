@@ -19,6 +19,7 @@ class OidcDiscovery(HelperService):
         self._metadata: dict[str, Any] | None = None
         self._jwks: Any = None
         self._jwks_fetched_at: float = 0.0
+        self._transport: Any = None
 
     # --- config / metadata ------------------------------------------------
 
@@ -34,12 +35,20 @@ class OidcDiscovery(HelperService):
         self._metadata = None
         self._jwks = None
 
-    def _http_get(self, url: str) -> dict:
+    def set_transport(self, transport) -> None:
+        """Inject an ``httpx`` transport for all IdP calls (used in tests)."""
+        self._transport = transport
+
+    def _client(self):
         import httpx
 
-        resp = httpx.get(url, timeout=10.0)
-        resp.raise_for_status()
-        return resp.json()
+        return httpx.Client(timeout=10.0, transport=self._transport)
+
+    def _http_get(self, url: str) -> dict:
+        with self._client() as client:
+            resp = client.get(url)
+            resp.raise_for_status()
+            return resp.json()
 
     @property
     def metadata(self) -> dict[str, Any]:
@@ -103,8 +112,6 @@ class OidcDiscovery(HelperService):
     # --- authorization-code flow -----------------------------------------
 
     def exchange_code(self, code: str, redirect_uri: str, code_verifier: str | None) -> dict:
-        import httpx
-
         data = {
             "grant_type": "authorization_code",
             "code": code,
@@ -116,6 +123,7 @@ class OidcDiscovery(HelperService):
         if code_verifier:
             data["code_verifier"] = code_verifier
 
-        resp = httpx.post(self.token_endpoint, data=data, timeout=10.0)
-        resp.raise_for_status()
-        return resp.json()
+        with self._client() as client:
+            resp = client.post(self.token_endpoint, data=data)
+            resp.raise_for_status()
+            return resp.json()
