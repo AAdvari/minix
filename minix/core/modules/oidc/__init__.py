@@ -7,6 +7,7 @@ from .dependencies import (
     RequireOidcRole,
     extract_roles,
 )
+from .tenant import Tenant, resolve_tenant
 from .entities import OidcUserEntity
 
 OIDC_USERS_TABLE = OidcUserEntity.__table__

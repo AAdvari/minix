@@ -5,6 +5,7 @@ from fastapi import HTTPException, Request, Security
 from fastapi.security import HTTPBearer
 from starlette.concurrency import run_in_threadpool
 
+from minix.core.modules.oidc.tenant import resolve_tenant
 from minix.core.registry import Registry
 
 # Shown in the OpenAPI "Authorize" dialog. The guard reads the credential off
@@ -34,6 +35,9 @@ class OidcContext:
     email: str | None
     role: str
     claims: dict
+    tenant_id: str = ""
+    tenant_name: str | None = None
+    tenant_is_personal: bool = True
 
     def has_role(self, *roles: str) -> bool:
         return self.role in roles
@@ -72,7 +76,9 @@ def _user_service():
     return Registry().get(OidcUserService)
 
 
-async def _context_from_claims(claims: dict, config) -> OidcContext | None:
+async def _context_from_claims(
+    claims: dict, config, selected_org: str | None = None, *, from_session: bool = False
+) -> OidcContext | None:
     sub = claims.get("sub")
     if not sub:
         return None
@@ -86,6 +92,11 @@ async def _context_from_claims(claims: dict, config) -> OidcContext | None:
     else:
         role = config.map_roles(extract_roles(claims, config.role_claim))
 
+    org_claims = {config.tenant_claim: claims.get("minix_orgs")} if from_session else claims
+    tenant = resolve_tenant(
+        org_claims, claim=config.tenant_claim, selected=selected_org, sub=sub
+    )
+
     service = _user_service()
     if service is not None:
         fingerprint = (email, name, role)
@@ -97,7 +108,10 @@ async def _context_from_claims(claims: dict, config) -> OidcContext | None:
             )
             _UPSERT_CACHE[sub] = (fingerprint, time.monotonic())
 
-    return OidcContext(user_id=sub, email=email, role=role, claims=claims)
+    return OidcContext(
+        user_id=sub, email=email, role=role, claims=claims,
+        tenant_id=tenant.id, tenant_name=tenant.name, tenant_is_personal=tenant.is_personal,
+    )
 
 
 async def resolve_oidc_context(request: Request) -> OidcContext | None:
@@ -111,6 +125,8 @@ async def resolve_oidc_context(request: Request) -> OidcContext | None:
         return None
     config = discovery.config
 
+    selected_org = request.headers.get("X-Organization")
+
     auth_header = request.headers.get("Authorization", "")
     if auth_header.lower().startswith("bearer "):
         token = auth_header[7:].strip()
@@ -118,7 +134,7 @@ async def resolve_oidc_context(request: Request) -> OidcContext | None:
             claims = await run_in_threadpool(discovery.verify_jwt, token)
         except ValueError:
             return None
-        return await _context_from_claims(claims, config)
+        return await _context_from_claims(claims, config, selected_org)
 
     cookie = request.cookies.get(config.session_cookie_name)
     if cookie and config.session_secret:
@@ -128,7 +144,7 @@ async def resolve_oidc_context(request: Request) -> OidcContext | None:
             claims = decode_session(config.session_secret, cookie)
         except Exception:
             return None
-        return await _context_from_claims(claims, config)
+        return await _context_from_claims(claims, config, selected_org, from_session=True)
 
     return None
 

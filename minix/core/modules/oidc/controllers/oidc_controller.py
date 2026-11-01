@@ -134,7 +134,8 @@ class OidcController(Controller):
 
         session = encode_session(
             config.session_secret,
-            {"sub": sub, "email": email, "name": name, "minix_role": role},
+            {"sub": sub, "email": email, "name": name, "minix_role": role,
+             "minix_orgs": claims.get(config.tenant_claim)},
             ttl_seconds=config.session_ttl_seconds,
         )
         resp = RedirectResponse(flow.get("rd") or config.post_login_redirect, status_code=302)
