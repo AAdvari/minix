@@ -1018,6 +1018,7 @@ minix add module --help
 | Inspect migrations | `minix db current` / `minix db history` |
 | New feature module | `minix add module MODULE_NAME` |
 | Add to existing module | `minix add controller\|task\|periodic\|helper\|consumer\|binding [NAME] --module=MODULE` |
+| Refresh coding-agent guidance | `minix sync agents` (`--check` to verify) |
 | Version | `minix -v` / `minix --version` |
 
 ### Global options
@@ -1082,7 +1083,9 @@ installs the engines you selected.
 | `Dockerfile` | App image (`pip install "minix~=X.Y.Z"` / extras from PyPI) |
 | `docker-compose.yml` | PostgreSQL or MySQL, Redis, MinIO, API, Celery; optional Qdrant / ClickHouse / MLflow |
 | `.dockerignore` | Build context excludes |
-| `AGENTS.md` | CLI guide for AI coding agents (prefer `minix` over hand-scaffolding) |
+| `AGENTS.md` | Rules for AI coding agents (CLI, decision flow, upstream-first) inside a Minix-managed block |
+| `CLAUDE.md` | Imports `AGENTS.md` for Claude Code; add project rules below the managed block |
+| `.claude/skills/minix/` | Claude Code skill: concept map, patterns, upstream workflow |
 | `entries/` | `api.py`, `worker.py`, `beat.py` process entrypoints |
 | `migrations/<connection>/` | Alembic setup per SQL connection, driven by [`minix db`](#minix-db) |
 
@@ -1455,6 +1458,22 @@ minix add controller --module=orders             # OrderController
 minix add controller OrderAdmin --module=orders  # OrderAdminController
 minix add task ShipOrder -m orders               # ShipOrderTask
 minix add binding -m payments --entity=Payment
+```
+
+### Coding agents
+
+`minix init` writes guidance for AI coding agents: `AGENTS.md`, `CLAUDE.md` and the
+Claude Code skill in `.claude/skills/minix/`. Minix owns the text between the
+`<!-- BEGIN MINIX -->` / `<!-- END MINIX -->` markers and the skill directory; anything
+you write outside the markers is kept. The guidance tells agents to build with the CLI
+and Minix's base classes, and to add missing generic capabilities to Minix instead of
+the project.
+
+After upgrading Minix, refresh it so the guidance matches the installed version:
+
+```bash
+minix sync agents            # write
+minix sync agents --check    # exit 1 if stale (for CI)
 ```
 
 ---

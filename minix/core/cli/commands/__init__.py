@@ -9,6 +9,7 @@ from minix.core.cli.commands import add_module as add_module_cmd
 from minix.core.cli.commands import add_rag as add_rag_cmd
 from minix.core.cli.commands import db as db_cmd
 from minix.core.cli.commands import init as init_cmd
+from minix.core.cli.commands import sync_agents as sync_agents_cmd
 
 
 def register(app: typer.Typer) -> None:
@@ -28,3 +29,10 @@ def register(app: typer.Typer) -> None:
     add_app.command("rag")(add_rag_cmd.rag)
     add_component_cmd.register(add_app)
     app.add_typer(add_app, name="add")
+
+    sync_app = typer.Typer(
+        help="Refresh Minix-managed files in a project.\n\n  minix sync agents [--path PATH] [--check]",
+        no_args_is_help=True,
+    )
+    sync_app.command("agents")(sync_agents_cmd.agents)
+    app.add_typer(sync_app, name="sync")
