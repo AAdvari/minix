@@ -89,3 +89,15 @@ def test_logout_redirect_validated(client):
     resp = client.get("/auth/oidc/logout", params={"redirect": "https://evil.com"})
     query = parse_qs(urlparse(resp.headers["location"]).query)
     assert query["post_logout_redirect_uri"] == ["/"]
+
+
+@pytest.mark.parametrize("given,expected", [
+    ("https://app.example%2F@evil.com", "/"),
+    ("https://user@app.example/x", "/"),
+    ("https://evil.com/x", "/"),
+    ("https://APP.example/x", "https://APP.example/x"),
+])
+def test_absolute_redirect_allow_list_is_strict(client, discovery, given, expected):
+    discovery.set_config(replace(discovery.config, allowed_redirect_hosts=("app.example",)))
+    _, flow = _login(client, redirect=given)
+    assert decode_session(SESSION_SECRET, flow)["rd"] == expected

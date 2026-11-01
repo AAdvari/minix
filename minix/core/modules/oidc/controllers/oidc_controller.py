@@ -37,8 +37,14 @@ def safe_redirect(target: str | None, config) -> str:
         return fallback
     if decoded.startswith("/"):
         return target if not decoded.startswith("//") else fallback
-    parsed = urlparse(decoded)
-    if parsed.scheme in ("http", "https") and parsed.hostname in config.allowed_redirect_hosts:
+    # Absolute URL: validate the exact string that will be returned.
+    parsed = urlparse(target)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return fallback
+    if "@" in parsed.netloc or "%" in parsed.netloc:
+        return fallback
+    allowed = {h.lower() for h in config.allowed_redirect_hosts}
+    if parsed.hostname.lower() in allowed:
         return target
     return fallback
 
