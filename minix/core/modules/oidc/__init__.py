@@ -8,6 +8,8 @@ from .dependencies import (
     extract_roles,
 )
 from .entities import OidcUserEntity
+
+OIDC_USERS_TABLE = OidcUserEntity.__table__
 from .repositories import OidcUserRepository
 from .services import OidcUserService, OidcDiscovery
 from .controllers import OidcController

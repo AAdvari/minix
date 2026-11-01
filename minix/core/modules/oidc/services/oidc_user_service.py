@@ -1,5 +1,6 @@
 from datetime import datetime
 
+from minix.core.modules.oidc.config import OidcConfig
 from minix.core.service import SqlService
 from minix.core.modules.oidc.entities import OidcUserEntity
 from minix.core.modules.oidc.repositories import OidcUserRepository
@@ -9,17 +10,30 @@ class OidcUserService(SqlService[OidcUserEntity]):
     def __init__(self, repository: OidcUserRepository):
         super().__init__(repository)
         self.repository: OidcUserRepository = repository
+        if self._auto_create_table_enabled():
+            self.ensure_table()
+
+    @staticmethod
+    def _auto_create_table_enabled() -> bool:
+        # Services are built before helper services at module install, so the
+        # discovery's config is not in the Registry yet; read the env directly.
+        try:
+            return OidcConfig.from_env().auto_create_table
+        except RuntimeError:  # OIDC_ISSUER unset: module is not configured
+            return False
 
     def get_repository(self) -> OidcUserRepository:
         return self.repository
 
-    def _ensure_schema_ready(self) -> None:
-        # minix does not auto-create tables; create on first use (idempotent).
+    def ensure_table(self) -> None:
+        """Create the ``oidc_users`` table if missing (idempotent).
+
+        Called once at startup; raises if the database is unreachable.
+        """
         with self.repository.get_session() as session:
             OidcUserEntity.__table__.create(bind=session.get_bind(), checkfirst=True)
 
     def get_by_sub(self, sub: str) -> OidcUserEntity | None:
-        self._ensure_schema_ready()
         return self.repository.get_by_sub(sub)
 
     def upsert(
@@ -36,7 +50,6 @@ class OidcUserService(SqlService[OidcUserEntity]):
         Writes only when something changed (or ``touch_login`` is set), so the
         per-request authentication path stays read-mostly.
         """
-        self._ensure_schema_ready()
         entity = self.repository.get_by_sub(sub)
         if entity is None:
             entity = OidcUserEntity(

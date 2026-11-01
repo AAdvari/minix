@@ -1,13 +1,25 @@
+import time
 from dataclasses import dataclass
 
 from fastapi import HTTPException, Request, Security
 from fastapi.security import HTTPBearer
+from starlette.concurrency import run_in_threadpool
 
 from minix.core.registry import Registry
 
 # Shown in the OpenAPI "Authorize" dialog. The guard reads the credential off
 # the request itself, so this is optional (auto_error=False).
 BEARER_SCHEME = HTTPBearer(scheme_name="OidcBearer", auto_error=False)
+
+
+UPSERT_CACHE_TTL_SECONDS = 300
+
+# sub -> ((email, name, role), stored_at); skips redundant per-request upserts.
+_UPSERT_CACHE: dict[str, tuple[tuple, float]] = {}
+
+
+def _reset_upsert_cache() -> None:
+    _UPSERT_CACHE.clear()
 
 
 @dataclass
@@ -60,7 +72,7 @@ def _user_service():
     return Registry().get(OidcUserService)
 
 
-def _context_from_claims(claims: dict, config) -> OidcContext | None:
+async def _context_from_claims(claims: dict, config) -> OidcContext | None:
     sub = claims.get("sub")
     if not sub:
         return None
@@ -76,7 +88,14 @@ def _context_from_claims(claims: dict, config) -> OidcContext | None:
 
     service = _user_service()
     if service is not None:
-        service.upsert(sub=sub, email=email, name=name, role=role, touch_login=False)
+        fingerprint = (email, name, role)
+        now = time.monotonic()
+        cached = _UPSERT_CACHE.get(sub)
+        if cached is None or cached[0] != fingerprint or now - cached[1] >= UPSERT_CACHE_TTL_SECONDS:
+            await run_in_threadpool(
+                service.upsert, sub=sub, email=email, name=name, role=role, touch_login=False
+            )
+            _UPSERT_CACHE[sub] = (fingerprint, time.monotonic())
 
     return OidcContext(user_id=sub, email=email, role=role, claims=claims)
 
@@ -96,10 +115,10 @@ async def resolve_oidc_context(request: Request) -> OidcContext | None:
     if auth_header.lower().startswith("bearer "):
         token = auth_header[7:].strip()
         try:
-            claims = discovery.verify_jwt(token)
+            claims = await run_in_threadpool(discovery.verify_jwt, token)
         except ValueError:
             return None
-        return _context_from_claims(claims, config)
+        return await _context_from_claims(claims, config)
 
     cookie = request.cookies.get(config.session_cookie_name)
     if cookie and config.session_secret:
@@ -109,7 +128,7 @@ async def resolve_oidc_context(request: Request) -> OidcContext | None:
             claims = decode_session(config.session_secret, cookie)
         except Exception:
             return None
-        return _context_from_claims(claims, config)
+        return await _context_from_claims(claims, config)
 
     return None
 
