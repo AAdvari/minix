@@ -106,6 +106,8 @@ class OidcTokenClient(HelperService):
             raise OidcUnavailable(f"IdP request failed: {type(exc).__name__}") from exc
         if resp.status_code >= 500:
             raise OidcUnavailable(f"IdP error (HTTP {resp.status_code})")
+        if 300 <= resp.status_code < 400:
+            raise OidcUnavailable(f"IdP returned an unexpected redirect (HTTP {resp.status_code})")
         if resp.status_code >= 400:
             code = self._error_code(resp)
             detail = f"IdP rejected request (HTTP {resp.status_code}" + (f", {code})" if code else ")")

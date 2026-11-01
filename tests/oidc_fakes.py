@@ -22,6 +22,7 @@ ISSUER = "https://idp.example/realms/test"
 CLIENT_ID = "kinetix"
 SESSION_SECRET = "unit-test-secret"
 KID = "test-key"
+_MISSING = object()
 
 
 class FakeIdp:
@@ -75,9 +76,23 @@ def discovery(fake_idp):
     disc = OidcDiscovery()
     disc.set_config(config)
     disc.set_transport(fake_idp.transport())
-    Registry().register(OidcDiscovery, disc)
-    Registry().register(OidcUserService, None)  # skip DB upsert
-    return disc
+    registry = Registry()
+    keys = (OidcDiscovery, OidcUserService)
+    saved = {
+        k: (registry.registry.get(k, _MISSING), registry._factories.get(k, _MISSING))
+        for k in keys
+    }
+    registry.register(OidcDiscovery, disc)
+    registry.register(OidcUserService, None)  # skip DB upsert
+    yield disc
+    # Restore whatever was registered before so tests do not leak global state.
+    for key, (value, factory) in saved.items():
+        registry.registry.pop(key, None)
+        registry._factories.pop(key, None)
+        if value is not _MISSING:
+            registry.registry[key] = value
+        if factory is not _MISSING:
+            registry._factories[key] = factory
 
 
 def make_token(signing_key, **overrides) -> str:

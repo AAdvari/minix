@@ -13,10 +13,13 @@ def encode_session(secret: str, payload: dict, ttl_seconds: int) -> str:
 
 def decode_session(secret: str, token: str) -> dict:
     """Validate a session JWT and return its claims (raises on tamper/expiry)."""
-    from authlib.jose import jwt
+    from authlib.jose import JsonWebToken
 
     if not secret:
         raise RuntimeError("OIDC_SESSION_SECRET is required to read minix sessions.")
-    claims = jwt.decode(token, secret)
+    # Pin HS256 (what encode_session issues) and require exp.
+    claims = JsonWebToken(["HS256"]).decode(
+        token, secret, claims_options={"exp": {"essential": True}}
+    )
     claims.validate()  # enforces exp
     return dict(claims)

@@ -158,3 +158,22 @@ def test_revoke_without_endpoint_unavailable(client, discovery):
     discovery._metadata = {"token_endpoint": "x"}
     with pytest.raises(OidcUnavailable, match="revocation endpoint"):
         client.revoke("rt")
+
+
+# --- M9: redirects from the IdP are errors, not successes --------------------
+
+@pytest.mark.parametrize("status", [301, 302, 307])
+def test_token_request_redirect_unavailable(client, fake_idp, status):
+    fake_idp.handlers["/token"] = lambda r: httpx.Response(
+        status, headers={"location": "https://elsewhere.example/"}, json={"access_token": "AT"}
+    )
+    with pytest.raises(OidcUnavailable):
+        client.refresh("rt")
+
+
+def test_revoke_redirect_unavailable(client, fake_idp):
+    fake_idp.handlers["/revoke"] = lambda r: httpx.Response(
+        302, headers={"location": "https://elsewhere.example/"}
+    )
+    with pytest.raises(OidcUnavailable):
+        client.revoke("rt")
