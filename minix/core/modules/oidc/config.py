@@ -12,6 +12,16 @@ def _csv(raw) -> tuple[str, ...]:
     return tuple(p.strip() for p in str(raw or "").split(",") if p.strip())
 
 
+def _tenant_claim(raw) -> str | None:
+    """``None``/unset -> "organization"; "" or "none" disables tenant resolution."""
+    if raw is None:
+        return "organization"
+    value = str(raw).strip()
+    if value == "" or value.lower() == "none":
+        return None
+    return value
+
+
 def _default_role_map() -> dict:
     return {r: r for r in DEFAULT_ROLES}
 
@@ -45,7 +55,10 @@ class OidcConfig:
     allowed_redirect_hosts: tuple[str, ...] = ()
     algorithms: tuple[str, ...] = ("RS256", "ES256", "PS256")
     auto_create_table: bool = True
-    tenant_claim: str = "organization"
+    # Claim holding the user's organizations; ``None`` disables tenant
+    # resolution (every identity gets its personal tenant, X-Organization is
+    # ignored). Set OIDC_TENANT_CLAIM to "none" (or "" in settings) to disable.
+    tenant_claim: str | None = "organization"
 
     @classmethod
     def from_env(cls) -> "OidcConfig":
@@ -85,7 +98,7 @@ class OidcConfig:
             allowed_redirect_hosts=_csv(settings.OIDC_ALLOWED_REDIRECT_HOSTS),
             algorithms=_csv(settings.OIDC_ALGORITHMS) or ("RS256", "ES256", "PS256"),
             auto_create_table=bool(settings.OIDC_AUTO_CREATE_TABLE),
-            tenant_claim=settings.OIDC_TENANT_CLAIM or "organization",
+            tenant_claim=_tenant_claim(settings.OIDC_TENANT_CLAIM),
         )
 
     @property

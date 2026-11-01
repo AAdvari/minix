@@ -1,5 +1,7 @@
 from datetime import datetime
 
+from sqlalchemy.exc import IntegrityError
+
 from minix.core.modules.oidc.config import OidcConfig
 from minix.core.service import SqlService
 from minix.core.modules.oidc.entities import OidcUserEntity
@@ -59,7 +61,14 @@ class OidcUserService(SqlService[OidcUserEntity]):
                 role=role,
                 last_login_at=datetime.utcnow() if touch_login else None,
             )
-            return self.repository.save(entity)
+            try:
+                return self.repository.save(entity)
+            except IntegrityError:
+                # A concurrent first request for the same sub inserted the row
+                # between our read and write; fall through to the update path.
+                entity = self.repository.get_by_sub(sub)
+                if entity is None:
+                    raise
 
         changed = False
         if email and entity.email != email:

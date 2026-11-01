@@ -1,9 +1,11 @@
 import base64
 import hashlib
+import inspect
 import logging
 import secrets
 from urllib.parse import unquote, urlencode, urlparse
 
+import anyio.from_thread
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 
@@ -26,6 +28,25 @@ def _pkce_pair() -> tuple[str, str]:
     digest = hashlib.sha256(verifier.encode("ascii")).digest()
     challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
     return verifier, challenge
+
+
+async def _await(awaitable):
+    return await awaitable
+
+
+def _run_login_hook(hook, claims: dict, token_resp: dict) -> None:
+    """Call ``hook.on_login``; await it on the event loop if it is async.
+
+    The callback is a sync endpoint running in a worker thread, so an async
+    hook's awaitable is handed back to the loop via ``anyio.from_thread.run``.
+    """
+    result = hook.on_login(claims, token_resp)
+    if inspect.isawaitable(result):
+        try:
+            anyio.from_thread.run(_await, result)
+        finally:
+            if inspect.iscoroutine(result):
+                result.close()  # no-op once finished; avoids "never awaited"
 
 
 def safe_redirect(target: str | None, config) -> str:
@@ -122,12 +143,13 @@ class OidcController(Controller):
         id_token = token_resp.get("id_token")
         if not id_token:
             raise HTTPException(status_code=400, detail="IdP did not return an id_token.")
-        claims = discovery.verify_jwt(id_token)
+        # ID tokens are audienced to the client, not to the API audiences.
+        claims = discovery.verify_jwt(id_token, audiences=(config.client_id,))
 
         hook = Registry().get(OidcLoginHook)
         if hook is not None:
             try:
-                hook.on_login(claims, token_resp)
+                _run_login_hook(hook, claims, token_resp)
             except Exception:
                 # Never interpolate claims/token_resp: they may hold refresh tokens.
                 logger.exception("OIDC login hook failed")
@@ -145,7 +167,7 @@ class OidcController(Controller):
         session = encode_session(
             config.session_secret,
             {"sub": sub, "email": email, "name": name, "minix_role": role,
-             "minix_orgs": claims.get(config.tenant_claim)},
+             "minix_orgs": claims.get(config.tenant_claim) if config.tenant_claim else None},
             ttl_seconds=config.session_ttl_seconds,
         )
         resp = RedirectResponse(flow.get("rd") or config.post_login_redirect, status_code=302)

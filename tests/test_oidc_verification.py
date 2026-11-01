@@ -82,3 +82,27 @@ def test_refetch_rate_limited(discovery, fake_idp, signing_key, monkeypatch):
         with pytest.raises(ValueError):
             discovery.verify_jwt(token)
     assert len(_jwks_requests(fake_idp)) == 1
+
+
+def test_failed_refetch_logged_without_token(discovery, fake_idp, signing_key, caplog):
+    import logging
+
+    discovery.set_jwks(JsonWebKey.import_key_set({"keys": [signing_key.as_dict(is_private=False)]}))
+    fake_idp.handlers["/jwks"] = lambda r: httpx.Response(503)
+    stranger = JsonWebKey.generate_key("RSA", 2048, options={"kid": "Z"}, is_private=True)
+    token = jwt.encode({"alg": "RS256", "kid": "Z"}, _payload(), stranger).decode()
+    with caplog.at_level(logging.WARNING):
+        with pytest.raises(ValueError):
+            discovery.verify_jwt(token)
+    assert "JWKS refetch failed" in caplog.text
+    assert token not in caplog.text
+
+
+def test_explicit_audiences_override_config(discovery, signing_key):
+    token = make_token(signing_key, aud="kinetix")
+    from dataclasses import replace
+
+    discovery.set_config(replace(discovery.config, audience="kinetix-api"))
+    with pytest.raises(ValueError):
+        discovery.verify_jwt(token)
+    assert discovery.verify_jwt(token, audiences=("kinetix",))["sub"] == "user-123"

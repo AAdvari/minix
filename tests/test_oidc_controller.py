@@ -1,3 +1,4 @@
+import asyncio
 from dataclasses import replace
 from urllib.parse import parse_qs, urlparse
 
@@ -5,8 +6,10 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from starlette.requests import Request
 
 from minix.core.modules.oidc.controllers.oidc_controller import FLOW_COOKIE, OidcController
+from minix.core.modules.oidc.dependencies import resolve_oidc_context
 from minix.core.modules.oidc.session import decode_session
 from tests.oidc_fakes import SESSION_SECRET, discovery, fake_idp, make_token, signing_key  # noqa: F401
 
@@ -101,3 +104,35 @@ def test_absolute_redirect_allow_list_is_strict(client, discovery, given, expect
     discovery.set_config(replace(discovery.config, allowed_redirect_hosts=("app.example",)))
     _, flow = _login(client, redirect=given)
     assert decode_session(SESSION_SECRET, flow)["rd"] == expected
+
+
+# --- I1: ID tokens are checked against client_id, not the API audiences ----
+
+def test_callback_accepts_id_token_when_api_audiences_exclude_client_id(client, discovery, fake_idp, signing_key):
+    discovery.set_config(replace(discovery.config, audience="kinetix-api,ragix"))
+    _token_ok(fake_idp, signing_key)
+    state, flow = _login(client)
+    client.cookies.set(FLOW_COOKIE, flow)
+    resp = client.get("/auth/oidc/callback", params={"code": "c", "state": state})
+    assert resp.status_code == 302
+    assert "minix_session" in resp.cookies
+
+
+def test_callback_rejects_id_token_for_other_client(client, fake_idp, signing_key):
+    fake_idp.handlers["/token"] = lambda r: httpx.Response(200, json={
+        "id_token": make_token(signing_key, aud="someone-else"), "access_token": "a",
+    })
+    state, flow = _login(client)
+    client.cookies.set(FLOW_COOKIE, flow)
+    with pytest.raises(ValueError):
+        client.get("/auth/oidc/callback", params={"code": "c", "state": state})
+
+
+def test_bearer_with_client_id_audience_rejected_under_api_audiences(discovery, signing_key):
+    discovery.set_config(replace(discovery.config, audience="kinetix-api,ragix"))
+    token = make_token(signing_key, aud="kinetix")
+    request = Request({"type": "http", "headers": [(b"authorization", f"Bearer {token}".encode())]})
+    assert asyncio.run(resolve_oidc_context(request)) is None
+    ok = make_token(signing_key, aud="ragix")
+    request = Request({"type": "http", "headers": [(b"authorization", f"Bearer {ok}".encode())]})
+    assert asyncio.run(resolve_oidc_context(request)) is not None

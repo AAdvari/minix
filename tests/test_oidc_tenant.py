@@ -125,3 +125,83 @@ def test_bearer_header_selects_organization(discovery, signing_key):  # noqa: F8
     with pytest.raises(HTTPException) as exc:
         asyncio.run(resolve_oidc_context(_request([auth])))
     assert exc.value.status_code == 400
+
+
+# --- I3: tenant resolution can be disabled -----------------------------------
+
+@pytest.mark.parametrize("raw,expected", [
+    (None, "organization"),
+    ("organization", "organization"),
+    ("org_claim", "org_claim"),
+    ("", None),
+    ("none", None),
+    ("NONE", None),
+    (" None ", None),
+])
+def test_tenant_claim_from_env(monkeypatch, raw, expected):
+    from minix.core.conf import settings
+    from minix.core.modules.oidc.config import OidcConfig
+
+    monkeypatch.setattr(settings, "OIDC_ISSUER", "https://idp.example/realms/test")
+    monkeypatch.setattr(settings, "OIDC_TENANT_CLAIM", raw)
+    assert OidcConfig.from_env().tenant_claim == expected
+
+
+def test_disabled_resolver_is_personal_for_multi_org():
+    tenant = resolve_tenant({"organization": ["acme", "globex"]}, claim=None, selected=None, sub="u1")
+    assert tenant == Tenant("user:u1", None, True)
+
+
+def test_disabled_resolver_ignores_selection():
+    tenant = resolve_tenant({"organization": ["acme"]}, claim=None, selected="evil", sub="u1")
+    assert tenant == Tenant("user:u1", None, True)
+
+
+@pytest.fixture()
+def tenancy_disabled(discovery):  # noqa: F811
+    from dataclasses import replace
+
+    discovery.set_config(replace(discovery.config, tenant_claim=None))
+    return discovery
+
+
+def test_disabled_bearer_multi_org_is_personal(tenancy_disabled, signing_key):  # noqa: F811
+    token = make_token(signing_key, organization=["acme", "globex"])
+    ctx = asyncio.run(resolve_oidc_context(_request([("authorization", f"Bearer {token}")])))
+    assert ctx.tenant_is_personal is True
+    assert ctx.tenant_id == "user:user-123"
+
+
+def test_disabled_bearer_ignores_organization_header(tenancy_disabled, signing_key):  # noqa: F811
+    token = make_token(signing_key, organization=["acme"])
+    headers = [("authorization", f"Bearer {token}"), ("x-organization", "not-mine")]
+    ctx = asyncio.run(resolve_oidc_context(_request(headers)))
+    assert ctx.tenant_is_personal is True
+    assert ctx.tenant_id == "user:user-123"
+
+
+def test_disabled_session_cookie_is_personal(tenancy_disabled):
+    cookie = encode_session(
+        SESSION_SECRET,
+        {"sub": "u9", "minix_role": "admin", "minix_orgs": ["acme", "globex"]},
+        ttl_seconds=60,
+    )
+    headers = [("cookie", f"minix_session={cookie}"), ("x-organization", "acme")]
+    ctx = asyncio.run(resolve_oidc_context(_request(headers)))
+    assert ctx.tenant_is_personal is True
+    assert ctx.tenant_id == "user:u9"
+
+
+# --- M2: organization ids cannot impersonate personal tenants --------------
+
+def test_user_prefixed_org_ids_dropped():
+    assert _resolve(["user:u2"]) == Tenant("user:u1", None, True)
+    assert _resolve(["user:u2", "acme"]).id == "acme"
+    assert _resolve({"x": {"id": "user:u2"}, "acme": {"id": "a1"}}).id == "a1"
+    assert _resolve("user:u2").is_personal is True
+
+
+def test_user_prefixed_org_cannot_be_selected():
+    with pytest.raises(HTTPException) as exc:
+        _resolve(["user:u2", "acme"], selected="user:u2")
+    assert exc.value.status_code == 403

@@ -135,3 +135,42 @@ def test_fallbacks_in_order(discovery):
 def test_nothing_returns_none(discovery):
     assert asyncio.run(resolve_identity(_Req())) is None
     assert asyncio.run(resolve_identity(_Req(), [_fallback(None)])) is None
+
+
+# --- I4: async login hooks are awaited ----------------------------------------
+
+class _AsyncRecordingHook:
+    def __init__(self):
+        self.calls = []
+
+    async def on_login(self, claims, token_response):
+        await asyncio.sleep(0)
+        self.calls.append((claims, token_response))
+
+
+class _AsyncFailingHook:
+    async def on_login(self, claims, token_response):
+        await asyncio.sleep(0)
+        raise RuntimeError("boom")
+
+
+def test_async_login_hook_receives_tokens(client, fake_idp, signing_key):
+    hook = _AsyncRecordingHook()
+    Registry().register(OidcLoginHook, hook)
+    resp = _callback(client, fake_idp, signing_key)
+    assert resp.status_code == 302
+    assert "minix_session" in resp.cookies
+    assert len(hook.calls) == 1
+    claims, token_response = hook.calls[0]
+    assert claims["sub"] == "user-123"
+    assert token_response["refresh_token"] == "r"
+
+
+def test_async_login_hook_failure_returns_500_without_session(client, fake_idp, signing_key, caplog):
+    Registry().register(OidcLoginHook, _AsyncFailingHook())
+    with caplog.at_level(logging.DEBUG):
+        resp = _callback(client, fake_idp, signing_key)
+    assert resp.status_code == 500
+    assert "minix_session" not in resp.cookies
+    assert "OIDC login hook failed" in caplog.text
+    assert "refresh_token" not in caplog.text

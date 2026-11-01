@@ -99,3 +99,56 @@ def test_service_creates_table_only_when_enabled(monkeypatch, enabled):
     repo = _StubRepository()
     OidcUserService(repo)
     assert inspect(repo.engine).has_table("oidc_users") is enabled
+
+
+# --- I2: concurrent first upserts for the same sub must not 500 -------------
+
+class _SqliteConnector:
+    def __init__(self):
+        from sqlalchemy.pool import StaticPool
+
+        self.engine = create_engine(
+            "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
+        )
+
+    def get_session(self):
+        return Session(self.engine)
+
+
+@pytest.fixture()
+def sqlite_user_service(monkeypatch):
+    from minix.core.modules.oidc.entities import OidcUserEntity
+    from minix.core.modules.oidc.repositories import OidcUserRepository
+
+    monkeypatch.setattr(settings, "OIDC_ISSUER", ISSUER)
+    monkeypatch.setattr(settings, "OIDC_AUTO_CREATE_TABLE", True)
+    repo = OidcUserRepository(OidcUserEntity, _SqliteConnector())
+    return OidcUserService(repo)
+
+
+def test_upsert_survives_concurrent_insert(sqlite_user_service, monkeypatch):
+    from minix.core.modules.oidc.entities import OidcUserEntity
+
+    service = sqlite_user_service
+    repo = service.repository
+    original_get = repo.get_by_sub
+    raced = {"done": False}
+
+    def racing_get_by_sub(sub):
+        found = original_get(sub)
+        if found is None and not raced["done"]:
+            # Another worker inserts the same sub between our read and write.
+            raced["done"] = True
+            with repo.get_session() as session:
+                session.add(OidcUserEntity(sub=sub, email="old@example.com", role="user"))
+                session.commit()
+        return found
+
+    monkeypatch.setattr(repo, "get_by_sub", racing_get_by_sub)
+    user = service.upsert(sub="race-1", email="new@example.com", name="N", role="admin")
+    assert raced["done"] is True
+    assert user.sub == "race-1"
+    assert user.email == "new@example.com"
+    assert user.role == "admin"
+    rows = repo.get_by(sub="race-1")
+    assert len(rows) == 1 and rows[0].email == "new@example.com"

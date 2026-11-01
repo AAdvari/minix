@@ -1,8 +1,11 @@
+import logging
 import time
 from typing import Any
 
 from minix.core.service import HelperService
 from minix.core.modules.oidc.config import OidcConfig
+
+logger = logging.getLogger(__name__)
 
 
 class OidcDiscovery(HelperService):
@@ -102,8 +105,13 @@ class OidcDiscovery(HelperService):
     def _key_ids(jwks) -> set:
         return {k.as_dict().get("kid") for k in getattr(jwks, "keys", [])}
 
-    def verify_jwt(self, token: str) -> dict:
-        """Validate a JWT and return its claims, raising on any failure."""
+    def verify_jwt(self, token: str, *, audiences: tuple[str, ...] | None = None) -> dict:
+        """Validate a JWT and return its claims, raising on any failure.
+
+        ``audiences`` overrides the accepted ``aud`` values; ``None`` uses
+        ``config.audiences`` (the API audiences, for bearer tokens). ID tokens
+        are always issued to the client, so the callback passes ``(client_id,)``.
+        """
         from authlib.jose import JsonWebToken
         from authlib.jose.errors import JoseError
 
@@ -134,7 +142,8 @@ class OidcDiscovery(HelperService):
                 try:
                     jwks = self._get_jwks(force=True)
                 except Exception:
-                    pass  # keep verifying against the cached key set
+                    # Keep verifying against the cached key set. No token data logged.
+                    logger.warning("JWKS refetch failed", exc_info=True)
 
         claims_options = {
             "iss": {"essential": True, "value": self.config.issuer},
@@ -146,7 +155,8 @@ class OidcDiscovery(HelperService):
         except (JoseError, ValueError) as exc:
             raise ValueError(f"Invalid OIDC token: {exc}") from exc
 
-        audiences = self.config.audiences
+        if audiences is None:
+            audiences = self.config.audiences
         if audiences:
             aud = claims.get("aud")
             token_auds = {aud} if isinstance(aud, str) else set(aud or [])

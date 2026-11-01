@@ -96,7 +96,10 @@ async def _context_from_claims(
     else:
         role = config.map_roles(extract_roles(claims, config.role_claim))
 
-    org_claims = {config.tenant_claim: claims.get("minix_orgs")} if from_session else claims
+    if from_session and config.tenant_claim:
+        org_claims = {config.tenant_claim: claims.get("minix_orgs")}
+    else:
+        org_claims = claims
     tenant = resolve_tenant(
         org_claims, claim=config.tenant_claim, selected=selected_org, sub=sub
     )
