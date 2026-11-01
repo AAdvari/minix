@@ -4,10 +4,9 @@ from minix.core.modules.oidc.repositories import OidcUserRepository
 from minix.core.modules.oidc.services import OidcUserService, OidcDiscovery, OidcTokenClient
 from minix.core.modules.oidc.controllers import OidcController
 
-# OIDC single sign-on module. Include alongside the core `auth` module and set
-# AUTH_PROVIDER=oidc to authenticate via an external IdP. Registers the OIDC
-# user store, the discovery/JWKS helper, and the auth-code login controller.
-# Depends on the `auth` module for the shared AuthProvider/AuthContext/UserRole.
+# Standalone OIDC single sign-on module (independent of the core `auth` module).
+# Registers the OIDC user store, the discovery/JWKS helper, the token client and
+# the auth-code login controller.
 OidcModule = (
     BusinessModule('oidc_module')
         .add_binding(OidcUserEntity, OidcUserRepository, OidcUserService)

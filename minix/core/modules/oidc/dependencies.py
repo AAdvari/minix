@@ -191,6 +191,9 @@ async def resolve_identity(
     ``None``, no fallbacks), the minix session cookie, then each fallback in
     order. A bearer with a different/unreadable issuer only skips the OIDC
     bearer step, so the app's own JWTs reach its fallbacks.
+    An invalid or expired minix session cookie is treated as "no session" and
+    falls through to the fallbacks (unlike an invalid bearer from the configured
+    issuer). May raise HTTPException 400/403 for multi-organization users.
     """
     discovery = _discovery()
     if discovery is not None:

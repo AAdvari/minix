@@ -53,6 +53,7 @@
       - [Embedding Model](#embedding-model)
       - [MLflow Model (requires `ai` extra)](#mlflow-model-requires-ai-extra)
   - [RAG Module](#rag-module)
+  - [OIDC Module](#oidc-module)
   - [Configuration](#configuration)
     - [Project config](#project-config)
     - [Connectors from config](#connectors-from-config)
@@ -811,6 +812,54 @@ single-scope no-ops. Subclass the controller and register it with
 `provides=RagController`; add columns to the RAG tables with
 single-table-inheritance subclasses of the entities (no `__tablename__`), mounted
 through `provides=` on the paired repository and service.
+
+---
+
+## OIDC Module
+
+`minix.core.modules.oidc` is a standalone OpenID Connect module (it does not depend on the core `auth` module): authorization-code login with a signed session cookie, bearer-token validation against the IdP's JWKS, role mapping, tenant resolution, a token client and a login hook. Add `OidcModule` to `INSTALLED_MODULES` and set at least `OIDC_ISSUER` and `OIDC_CLIENT_ID`.
+
+| Setting | Default | Purpose |
+|---|---|---|
+| `OIDC_ISSUER` / `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` | — | IdP issuer URL (discovery) and client credentials |
+| `OIDC_AUDIENCE` | `OIDC_CLIENT_ID` | Accepted `aud`; a comma-separated list accepts several audiences |
+| `OIDC_ALGORITHMS` | `RS256,ES256,PS256` | Allowed signing algorithms; `none` and `HS*` are always rejected |
+| `OIDC_ALLOWED_REDIRECT_HOSTS` | empty | Hosts allowed as absolute `redirect` targets on login/logout (otherwise only relative paths) |
+| `OIDC_AUTO_CREATE_TABLE` | `true` | Create the OIDC users table once at startup |
+| `OIDC_TENANT_CLAIM` | `organization` | Token claim holding the user's organization(s) |
+| `OIDC_SCOPES` | `openid profile email` | Add `offline_access` to receive a refresh token |
+| `OIDC_ROLE_CLAIM` / `OIDC_ROLE_MAP` / `OIDC_DEFAULT_ROLE` | `realm_access.roles` / — / `user` | Role extraction and mapping |
+| `OIDC_JWKS_TTL` | `3600` | JWKS cache seconds (an unknown `kid` triggers one refetch, at most once per 60 s) |
+| `OIDC_SESSION_SECRET` / `OIDC_SESSION_COOKIE` / `OIDC_SESSION_TTL` / `OIDC_COOKIE_SECURE` | — / `minix_session` / `28800` / `true` | Session cookie |
+
+**Dependencies and identity** — `get_oidc_user`, `RequireOidcRole`, `resolve_oidc_context` and `resolve_identity(request, fallbacks)` return an `OidcContext` (`user_id`, `email`, `role`, `claims`, `tenant_id`, `tenant_name`, `tenant_is_personal`). `resolve_identity` tries a bearer from the configured issuer, then the minix session cookie, then each fallback (`async (request) -> identity | None`). A bearer from a different issuer is skipped, so the app's own JWTs reach its fallbacks; an invalid bearer from the configured issuer returns `None` without trying fallbacks. An invalid or expired minix session cookie is treated as "no session" and falls through to the fallbacks (unlike an invalid bearer from the configured issuer).
+
+**Tenants** — the tenant comes from `OIDC_TENANT_CLAIM`. With several organizations the caller picks one with the `X-Organization` header. Users without an organization get a personal tenant `user:{sub}` (`tenant_is_personal=True`). `resolve_oidc_context` and `resolve_identity` can raise `HTTPException` 400 (`organization_selection_required`) or 403 for multi-organization users: call them from FastAPI dependencies, or handle the exception.
+
+**Token client** — `OidcTokenClient` (registered by `OidcModule`) wraps the token endpoint and returns `TokenSet` (`access_token`, `expires_at`, `refresh_token`, `scope`):
+
+```python
+from minix.core.registry import Registry
+from minix.core.modules.oidc import OidcTokenClient
+
+client = Registry().get(OidcTokenClient)
+svc = client.client_credentials(audience="billing-api")
+fresh = client.refresh(refresh_token)
+downstream = client.exchange(subject_token=access_token, audience="other-api")  # RFC 8693
+client.revoke(refresh_token)
+```
+
+Errors: `OidcError` (base), `OidcTokenRevoked`, `OidcExchangeDenied`, `OidcUnavailable`.
+
+**Login hook** — implement `OidcLoginHook.on_login(claims, token_response)` and register it with `Registry().register(OidcLoginHook, instance)`. It runs once per successful login; if it raises, the login fails with HTTP 500. minix never stores the token response: the hook owns it.
+
+**Schema ownership** — apps that manage their schema with Alembic set `OIDC_AUTO_CREATE_TABLE=false` and include the exported table in their migrations:
+
+```python
+from minix.core.modules.oidc import OIDC_USERS_TABLE  # SQLAlchemy Table, usable in env.py / autogenerate
+```
+
+**Security notes** — login/logout `redirect` accepts relative paths only (absolute URLs only for `OIDC_ALLOWED_REDIRECT_HOSTS`; userinfo and percent-encoded authority are rejected). JWT verification and the user upsert run in a threadpool; the upsert is skipped when nothing changed (300 s cache).
 
 ---
 
