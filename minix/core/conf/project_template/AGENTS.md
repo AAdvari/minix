@@ -1,3 +1,4 @@
+<!-- BEGIN MINIX (managed by `minix sync agents`, minix 0.0.0; do not edit inside) -->
 # AGENTS.md — Minix CLI guide for coding agents
 
 This file is for AI coding agents working in a Minix app. **Prefer the `minix`
@@ -30,6 +31,7 @@ Minix exposes these CLI entry points (nothing else):
 | `minix db migrate` / `minix db downgrade -1` | Apply / revert migrations |
 | `minix db init` | Recreate `migrations/<connection>/` (`minix init` already creates it) |
 | `minix db current\|history\|heads\|branches\|show\|check\|stamp\|merge\|edit` | Alembic's command of the same name, run for the project's connections |
+| `minix sync agents [--check]` | Refresh the Minix-managed part of `AGENTS.md` / `CLAUDE.md` and `.claude/skills/minix/` after upgrading Minix |
 
 There is **no** short form like `minix add orders`. Module creation is always:
 
@@ -70,6 +72,38 @@ minix add module <snake_case_name>
     migration that drops a table or column. They change or lose data.
 12. Before finishing a change that touched entities, run `minix db check`; it
     fails when a migration is missing.
+
+---
+
+## Building the Minix way
+
+**Decision flow** — for every change:
+
+1. A Minix CLI command produces it → use the command.
+2. Minix already has the concept (entity, repository, service, helper service,
+   controller, task, workflow, consumer, connector, model, settings map) →
+   subclass it, register it in `module.py`, configure it in `config.py`.
+3. Business logic specific to this project → write it in the module that owns it.
+4. Generic infrastructure Minix lacks (another Minix project could reuse it
+   unchanged) → **stop** and use the upstream-first rule below.
+
+**Never:** read configuration with `os.getenv` in application code (add a field
+to `config.py` and read it via `from config import config`); build database / Redis / Qdrant / S3 clients by hand
+when a Minix connector exists; use deprecated APIs (`bootstrap()`, `add_entity`,
+`add_repository`, `add_service`, connector config objects, `connector_salt=`);
+fetch from `Registry` at import time; copy Minix code into the project.
+
+**Upstream first.** When a capability is missing from Minix, it is added to Minix
+and used from there. Tell the developer what is missing and offer the upstream
+change: a `feat/<capability>` branch in their local Minix checkout (looked up via
+`$MINIX_SRC`, `../minix`, `~/PycharmProjects/minix`, else ask), committed but
+**never pushed** — the developer pushes and releases. Only if the developer says
+the wait blocks them may a temporary copy live in `src/minix_pending/<capability>/`,
+shaped exactly like the upstream version and headed with
+`Upstream: minix feat/<capability>` / `Remove when: minix >= <version>`.
+
+Claude Code: see .claude/skills/minix/ for the full concept map, patterns and the
+upstream workflow.
 
 ---
 
@@ -329,3 +363,4 @@ with sql_transaction():
 ```
 
 Use `sql_transaction("other_connection")` for a named `DATABASES` entry.
+<!-- END MINIX -->

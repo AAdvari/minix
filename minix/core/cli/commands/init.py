@@ -18,6 +18,8 @@ from minix.core.cli.commands.init_scaffold import (
     minix_pip_install_spec,
     resolve_minix_extras,
 )
+from minix.core.cli.commands.agent_guidance import ManagedBlockError
+from minix.core.cli.commands.sync_agents import sync_project
 from minix.core.migrations.scaffold import scaffold_connection
 
 _TEMPLATE_DIR = Path(__file__).resolve().parents[2] / "conf" / "project_template"
@@ -39,7 +41,6 @@ _OPTIONAL_FILES = (
     "Dockerfile",
     "docker-compose.yml",
     ".dockerignore",
-    "AGENTS.md",
     "entries/__init__.py",
     "entries/api.py",
     "entries/worker.py",
@@ -213,6 +214,13 @@ def init(
         typer.echo("config.py or settings.py already exists", err=True)
         raise typer.Exit(code=1)
 
+    # Fail on unreadable agent guidance files before writing anything.
+    try:
+        sync_project(root, check=True)
+    except ManagedBlockError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=2) from exc
+
     try:
         minix_extras = resolve_minix_extras(no_extras=no_extras, extras_option=extras)
     except ValueError as exc:
@@ -293,6 +301,9 @@ def init(
             **render_kw,
         )
         _write_if_missing(root, relative, content, created)
+
+    # Agent guidance keeps project text outside its managed block (see `minix sync agents`).
+    created.extend(rel for rel, status in sync_project(root) if status != "unchanged")
 
     # The secondary engine's connection is named after its driver (see config.py).
     for connection in ["default", *(d for d in drivers if d != primary)]:
