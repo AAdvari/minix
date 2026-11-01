@@ -88,6 +88,11 @@ class OidcConfig:
             tenant_claim=settings.OIDC_TENANT_CLAIM or "organization",
         )
 
+    @property
+    def audiences(self) -> tuple[str, ...]:
+        """Accepted token audiences (``audience`` may be a comma list)."""
+        return _csv(self.audience) or ((self.client_id,) if self.client_id else ())
+
     def map_roles(self, roles: list[str]) -> str:
         """Resolve the highest-privilege app role from the IdP role list."""
         precedence = ["admin", "service", "user", "readonly"]
