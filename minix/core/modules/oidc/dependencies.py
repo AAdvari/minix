@@ -31,7 +31,7 @@ def _reset_upsert_cache() -> None:
 class OidcContext:
     """Identity resolved from an OIDC token or session cookie.
 
-    Self-contained (no dependency on the core auth module): ``role`` is a plain
+    Self-contained (no dependency on the api_key module): ``role`` is a plain
     string mapped from the IdP claims via :class:`OidcConfig`.
     """
 

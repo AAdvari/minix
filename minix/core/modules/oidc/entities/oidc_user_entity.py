@@ -10,7 +10,7 @@ class OidcUserEntity(SqlEntity):
     Auto-provisioned on first authenticated request so the application has a
     stable local identity to attach data to, without storing passwords. The role
     is a plain string (e.g. "admin"/"user") so this module stays independent of
-    the core auth module's role enum.
+    the api_key module's role enum.
     """
 
     __tablename__ = "oidc_users"

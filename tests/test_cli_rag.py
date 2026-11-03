@@ -51,7 +51,7 @@ class RagCliTests(unittest.TestCase):
         source = (self.root / "config.py").read_text()
         ast.parse(source)
         self.assertEqual(source.count('"minix.core.modules.rag.RagModule"'), 1)
-        self.assertEqual(source.count('"minix.core.modules.auth.AuthModule"'), 1)
+        self.assertEqual(source.count('"minix.core.modules.api_key.ApiKeyModule"'), 1)
         for name in (".env", ".env.example"):
             values = dotenv_values(self.root / name)
             self.assertEqual(values["LLM_MODEL"], "gpt-4o")
@@ -131,7 +131,7 @@ class RagCliTests(unittest.TestCase):
         self.assertIn("# Café", source)
         self.assertIn("# keep this comment", source)
         self.assertIn('"my.CustomModule"', source)
-        self.assertIn('"minix.core.modules.auth.AuthModule"', source)
+        self.assertIn('"minix.core.modules.api_key.ApiKeyModule"', source)
         self.assertIn('"minix.core.modules.rag.RagModule"', source)
 
     def test_add_rejects_mysql_without_modifying_any_file(self):

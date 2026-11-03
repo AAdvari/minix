@@ -31,7 +31,7 @@ SECRET_KEY = env_optional("SECRET_KEY")
 # Dotted paths to Module instances (or Module subclasses).
 # bootstrap_from_settings() installs these when modules= is omitted.
 INSTALLED_MODULES = [
-    # "minix.core.modules.auth.AuthModule",
+    # "minix.core.modules.api_key.ApiKeyModule",
     # "src.modules.example.ExampleModule",
 ]
 
@@ -125,7 +125,13 @@ MLFLOW_TRACKING_URL = env("MLFLOW_TRACKING_URL", "http://localhost:5000")
 PYTHON_VERSION = env("PYTHON_VERSION", "3.11")
 
 # ---------------------------------------------------------------------------
-# OIDC (OidcModule; independent of the core auth module)
+# Auth (AuthModule): access and refresh token lifetimes
+# ---------------------------------------------------------------------------
+AUTH_ACCESS_TOKEN_TTL = env("AUTH_ACCESS_TOKEN_TTL", 900, strict=False)
+AUTH_REFRESH_TOKEN_TTL = env("AUTH_REFRESH_TOKEN_TTL", 2592000, strict=False)
+
+# ---------------------------------------------------------------------------
+# OIDC (OidcModule; independent of the auth and api_key modules)
 # ---------------------------------------------------------------------------
 OIDC_ISSUER = env("OIDC_ISSUER", "")
 OIDC_CLIENT_ID = env("OIDC_CLIENT_ID", "")

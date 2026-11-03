@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from minix.core.conf import settings
 
 # Roles are plain strings here so the OIDC module stays fully independent of the
-# core `auth` module. An application can map these onto its own role system.
+# `api_key` module. An application can map these onto its own role system.
 DEFAULT_ROLES = ("admin", "user", "service", "readonly")
 
 

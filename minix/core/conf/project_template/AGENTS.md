@@ -24,6 +24,7 @@ Minix exposes these CLI entry points (nothing else):
 | `minix -v` / `minix --version` | Print installed Minix version and exit |
 | `minix init APP_NAME` | Scaffold a **new project** in the current directory |
 | `minix init APP_NAME --rag` | Scaffold a project with built-in RAG and Qdrant (requires PostgreSQL) |
+| `minix add auth` | Enable built-in email + password login in an **existing** project |
 | `minix add rag` | Enable built-in RAG in an **existing** PostgreSQL project |
 | `minix add module MODULE_NAME` | Scaffold a **feature module** under `src/modules/<name>/` |
 | `minix add controller\|task\|periodic\|helper\|consumer\|binding [NAME] --module=MODULE` | Add one piece to an **existing** module and wire it in `module.py` |
@@ -152,10 +153,28 @@ minix init my_app --rag
 
 ---
 
+## `minix add auth`
+
+Run in an existing project with `config.py`. Writes `src/modules/users/` with the
+project's `User(BaseUser, EmailPasswordLogin)` and `UsersModule = auth_module(user=User)`, registers
+`src.modules.users.UsersModule` in `installed_modules`, and adds `SECRET_KEY` (random in
+`.env`), `AUTH_ACCESS_TOKEN_TTL` and `AUTH_REFRESH_TOKEN_TTL` (seconds). Keeps an
+existing users module and existing settings.
+
+```bash
+minix add auth
+minix db makemigrations -m "add auth" && minix db migrate
+```
+
+Add project fields to `User`; list them in `token_claims = ("name",)` to put them in the access token (added to the login mixin's claims, never replacing them).
+Protect a route with `user: CurrentUser = Depends(get_current_user)`.
+
+---
+
 ## `minix add rag`
 
 Run in an existing project with `config.py` and PostgreSQL as the default database.
-Registers `AuthModule` and `RagModule`, adds missing RAG environment keys while
+Registers `ApiKeyModule` and `RagModule`, adds missing RAG environment keys while
 preserving existing values, and adds Docker dependencies (the `rag` extra and
 Poppler), and the `rag` extra on the minix requirement in `pyproject.toml` or
 `requirements.txt`. Creates `docker-compose.rag.yml` for Qdrant (keep the base Compose

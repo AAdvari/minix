@@ -18,6 +18,7 @@ dependencies = [
     "dotenv (>=0.9.9,<0.10.0)",
     "celery-redbeat (>= 2.3.2)",
     "authlib (>=1.3,<2.0)",
+    "joserfc (>=1.6,<2.0)",
     "httpx (>=0.27,<0.29)",
     "typer (>=0.12,<1.0)",
     "pydantic-settings (>=2.0,<3.0)",

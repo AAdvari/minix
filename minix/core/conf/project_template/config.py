@@ -24,7 +24,7 @@ class Settings(BaseSettings):
     # Modules installed when bootstrap_from_settings(modules=...) is omitted
     installed_modules: list[str] = Field(
         default_factory=lambda: [
-            "minix.core.modules.auth.AuthModule",
+            "minix.core.modules.api_key.ApiKeyModule",
 # __BEGIN_RAG__
             "minix.core.modules.rag.RagModule",
 # __END_RAG__
@@ -168,6 +168,9 @@ class Settings(BaseSettings):
     mlflow_tracking_url: str = "http://localhost:5000"
 # __END_NO_AI__
     python_version: str = "3.11"
+
+    auth_access_token_ttl: int = 900  # 15 minutes
+    auth_refresh_token_ttl: int = 2592000  # 30 days
 
     oidc_issuer: str = ""
     oidc_client_id: str = ""

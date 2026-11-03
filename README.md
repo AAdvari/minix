@@ -703,7 +703,7 @@ minix init my_app --rag
 minix add rag
 ```
 
-`--rag` enables Qdrant, registers `AuthModule` and `RagModule`, adds model settings
+`--rag` enables Qdrant, registers `ApiKeyModule` and `RagModule`, adds model settings
 to the environment templates, and includes the `rag` extra and Poppler in Docker.
 `--extras rag` also enables RAG. RAG is enabled explicitly rather than inferred
 from installed packages. `--rag --no-extras` still includes the RAG requirements.
@@ -729,7 +729,7 @@ database, add the module to `installed_modules` in `config.py`:
 ```python
 installed_modules: list[str] = Field(
     default_factory=lambda: [
-        "minix.core.modules.auth.AuthModule",
+        "minix.core.modules.api_key.ApiKeyModule",
         "minix.core.modules.rag.RagModule",
     ]
 )
@@ -757,7 +757,7 @@ Base.metadata.create_all(Registry().get(SqlConnector).get_engine())
 Qdrant: the module uses the `default` entry of `qdrant_connections` when there
 is one, and `QDRANT_URL` / `QDRANT_API_KEY` otherwise.
 
-`AuthModule` provides the API keys the RAG routes accept (`X-API-Key`). With
+`ApiKeyModule` provides the API keys the RAG routes accept (`X-API-Key`). With
 `RAG_ACCESS_CONTROL_ENABLED=false` (the default) requests without a key run as
 an anonymous admin; set it to `true` to require a key and enforce the key's role
 (`readonly` may read and query, `user` may also ingest and edit, `admin` may
@@ -792,10 +792,10 @@ also delete collections).
 **How it fits the framework** — it is a regular module: `RagModule` is a
 `BusinessModule` built from one `add_binding(entity, repository, service)` per
 table (collections, documents, chunks, jobs, search requests, query requests)
-plus a controller, exactly like `AuthModule` / `OidcModule`, and everything it
+plus a controller, exactly like `ApiKeyModule` / `OidcModule`, and everything it
 needs (config, chunking, retrieval, document processors) lives inside
 `minix/core/modules/rag/`. It reads the SQL connector from the Registry like any
-repository, authenticates with the `auth` module's API keys, and imports nothing
+repository, authenticates with the `api_key` module's API keys, and imports nothing
 that the rest of minix imports back. Long-running work (ingestion, search,
 query) uses FastAPI background tasks plus persisted job rows, so the module needs
 no Celery broker or Kafka.
@@ -829,9 +829,55 @@ through `provides=` on the paired repository and service.
 
 ---
 
+## Auth Module
+
+`minix.core.modules.auth` is email + password login for your own users, independent of the OIDC and API-key modules. minix ships only an abstract `BaseUser`; each project defines its own `User` and installs the module for it. `minix add auth` does all of that:
+
+```bash
+minix add auth
+minix db makemigrations -m "add auth" && minix db migrate
+```
+
+It writes `src/modules/users/`, registers `src.modules.users.UsersModule` in `installed_modules`, and sets `SECRET_KEY` (which signs the access tokens) and the token lifetimes in `.env`. The generated user is yours to extend:
+
+```python
+class User(BaseUser, EmailPasswordLogin):
+    name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    phone: Mapped[str | None] = mapped_column(String(50), nullable=True)
+
+    token_claims = ("name",)
+```
+
+The user is built from two parts, both stored in the table `auth_users`:
+
+- `BaseUser` is who the user is: `id`, `is_active`, `created_at` and `updated_at`.
+- A login mixin is how they prove it. `EmailPasswordLogin` adds `email` (unique) and `password`. It is the only login method so far.
+
+`token_claims` lists the fields the access token carries besides the user id. Each class lists only its own fields and minix joins the lists of all of them, so nothing is overridden and the order of the base classes does not matter: the token above carries `email` (from `EmailPasswordLogin`) and `name`. Dates are sent as ISO strings.
+
+| Route | Does |
+|---|---|
+| `POST /auth/register` | Create a user (`email`, `password` of at least 8 characters) |
+| `POST /auth/login` | Return an access token and a refresh token |
+| `POST /auth/refresh` | Trade a refresh token for new tokens; each refresh token works once |
+| `POST /auth/logout` | Revoke the refresh token |
+| `GET /auth/me` | The user id and the access token's claims |
+
+- **Access token:** an HS256 JWT sent as `Authorization: Bearer …`. It is checked by signature only, without a database lookup, so it stays valid until it expires.
+- **Refresh token:** a random string, stored as a SHA-256 hash. It is rotated on every use; reusing an old one revokes every token from that login.
+- **Passwords:** PBKDF2-HMAC-SHA256 with 600,000 iterations (Python's standard library).
+- **Protecting your own routes:** add `user: CurrentUser = Depends(get_current_user)`; `user.id` is the user id and `user.claims` holds the token claims.
+
+| Setting | Default | Purpose |
+|---|---|---|
+| `AUTH_ACCESS_TOKEN_TTL` | `900` (15 minutes) | Lifetime of an access token, in seconds |
+| `AUTH_REFRESH_TOKEN_TTL` | `2592000` (30 days) | Lifetime of a refresh token, in seconds |
+
+---
+
 ## OIDC Module
 
-`minix.core.modules.oidc` is a standalone OpenID Connect module (it does not depend on the core `auth` module): authorization-code login with a signed session cookie, bearer-token validation against the IdP's JWKS, role mapping, tenant resolution, a token client and a login hook. Add `OidcModule` to `INSTALLED_MODULES` and set at least `OIDC_ISSUER` and `OIDC_CLIENT_ID`.
+`minix.core.modules.oidc` is a standalone OpenID Connect module (it does not depend on the `auth` or `api_key` modules): authorization-code login with a signed session cookie, bearer-token validation against the IdP's JWKS, role mapping, tenant resolution, a token client and a login hook. Add `OidcModule` to `INSTALLED_MODULES` and set at least `OIDC_ISSUER` and `OIDC_CLIENT_ID`.
 
 | Setting | Default | Purpose |
 |---|---|---|
@@ -947,7 +993,7 @@ Maps wired automatically: ``DATABASES``, ``OBJECT_STORAGES``,
 Modules are listed in ``INSTALLED_MODULES`` as dotted paths::
 
     INSTALLED_MODULES = [
-        "minix.core.modules.auth.AuthModule",
+        "minix.core.modules.api_key.ApiKeyModule",
         "src.modules.example.ExampleModule",
     ]
 
@@ -1070,6 +1116,7 @@ minix add module --help
 |------|---------|
 | New project in cwd | `minix init APP_NAME` |
 | New project with RAG | `minix init APP_NAME --rag` |
+| Enable built-in auth (email + password login) in an existing project | `minix add auth` |
 | Enable built-in RAG in an existing project | `minix add rag` |
 | Set up migrations (once per project) | `minix db init` |
 | Generate a migration from entity changes | `minix db makemigrations -m "message"` |

@@ -15,7 +15,7 @@ from dotenv import dotenv_values
 from minix.core.cli.commands.init_scaffold import minix_pip_install_spec
 from minix.core.migrations.scaffold import initialized_connections
 
-_AUTH = "minix.core.modules.auth.AuthModule"
+_API_KEY = "minix.core.modules.api_key.ApiKeyModule"
 _RAG = "minix.core.modules.rag.RagModule"
 _TEMPLATES = Path(__file__).resolve().parents[2] / "conf" / "project_template"
 _DOCKER_MARKER = "# Minix RAG dependencies"
@@ -69,14 +69,14 @@ def _postgresql_default(tree: ast.Module, env: dict) -> bool:
     return isinstance(driver, str) and driver.lower() in {"postgresql", "postgres", "pgsql"}
 
 
-def _register_modules(source: str, tree: ast.Module) -> str:
+def _register_modules(source: str, tree: ast.Module, paths: tuple[str, ...] = (_API_KEY, _RAG)) -> str:
     value = _default(_setting(tree, "installed_modules"))
     if not isinstance(value, ast.List) or not all(
         isinstance(item, ast.Constant) and isinstance(item.value, str) for item in value.elts
     ):
         raise ValueError("installed_modules must be a literal list or Field(default_factory=lambda: [...]).")
     existing = {item.value for item in value.elts}
-    missing = [path for path in (_AUTH, _RAG) if path not in existing]
+    missing = [path for path in paths if path not in existing]
     if not missing:
         return source
 

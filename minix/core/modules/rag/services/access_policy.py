@@ -11,8 +11,8 @@ from typing import Iterable
 from fastapi import HTTPException
 
 from minix.core.modules.rag.config import RagConfig
-from minix.core.modules.auth.dependencies import AuthContext
-from minix.core.modules.auth.entities import UserRole
+from minix.core.modules.api_key.dependencies import AuthContext
+from minix.core.modules.api_key.entities import UserRole
 
 
 def not_found() -> HTTPException:

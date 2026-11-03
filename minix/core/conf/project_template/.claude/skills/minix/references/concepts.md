@@ -65,7 +65,7 @@ Read the source when a detail matters; this page is the map.
           self.add_api_route("/", self.list_orders, methods=["GET"], tags=["Orders"])
   ```
 - Role protection: `protected[UserRole.ADMIN]` on a method,
-  `protected_controller[...]` on a class — `minix/core/modules/auth/dependencies.py`.
+  `protected_controller[...]` on a class — `minix/core/modules/api_key/dependencies.py`.
 
 ## Modules
 
@@ -168,7 +168,10 @@ Read the source when a detail matters; this page is the map.
 
 ## Built-in modules
 
-- **auth** — `minix/core/modules/auth/module.py`. API keys (`X-API-Key`),
+- **auth** — `minix/core/modules/auth/module.py`. Email + password login: JWT access tokens,
+  rotating refresh tokens, `get_current_user` for protected routes. The project owns
+  `User(BaseUser, EmailPasswordLogin)` and installs `auth_module(user=User)`; enable with `minix add auth`.
+- **api_key** — `minix/core/modules/api_key/module.py`. API keys (`X-API-Key`),
   `UserRole`, `protected`, `protected_controller`, `RequireAdmin`.
 - **oidc** — `minix/core/modules/oidc/module.py`. Authorization Code + PKCE login.
 - **rag** — `minix/core/modules/rag/module.py`. Ingestion, chunking, hybrid retrieval,
