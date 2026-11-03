@@ -846,6 +846,7 @@ class User(BaseUser, EmailPasswordLogin):
     phone: Mapped[str | None] = mapped_column(String(50), nullable=True)
 
     token_claims = ("name",)
+    register_fields = ("name", "phone")
 ```
 
 The user is built from two parts, both stored in the table `auth_users`:
@@ -853,11 +854,11 @@ The user is built from two parts, both stored in the table `auth_users`:
 - `BaseUser` is who the user is: `id`, `is_active`, `created_at` and `updated_at`.
 - A login mixin is how they prove it. `EmailPasswordLogin` adds `email` (unique) and `password`. It is the only login method so far.
 
-`token_claims` lists the fields the access token carries besides the user id. Each class lists only its own fields and minix joins the lists of all of them, so nothing is overridden and the order of the base classes does not matter: the token above carries `email` (from `EmailPasswordLogin`) and `name`. Dates are sent as ISO strings.
+`token_claims` lists the fields the access token carries besides the user id. Each class lists only its own fields and minix joins the lists of all of them, so nothing is overridden and the order of the base classes does not matter: the token above carries `email` (from `EmailPasswordLogin`) and `name`. Dates are sent as ISO strings. `register_fields` works the same way for `POST /auth/register`: it accepts `email`, `password` and exactly the listed fields, typed and length-checked from their columns. Fields that are not listed, such as `is_active`, cannot be set at registration. `auth_module()` refuses to start if either list names a field the user does not have.
 
 | Route | Does |
 |---|---|
-| `POST /auth/register` | Create a user (`email`, `password` of at least 8 characters) |
+| `POST /auth/register` | Create a user (`email`, `password` of at least 8 characters, and the user's `register_fields`) |
 | `POST /auth/login` | Return an access token and a refresh token |
 | `POST /auth/refresh` | Trade a refresh token for new tokens; each refresh token works once |
 | `POST /auth/logout` | Revoke the refresh token |

@@ -7,6 +7,7 @@ from joserfc import jwt
 from joserfc.jwk import OctKey
 
 from minix.core.conf import settings
+from minix.core.modules.auth.entities import joined_fields
 
 
 def _secret() -> str:
@@ -25,13 +26,8 @@ def _key() -> OctKey:
 
 def token_claims(user) -> dict:
     """The ``token_claims`` field names of every class the user is built from, joined."""
-    names = []
-    for cls in reversed(type(user).__mro__):
-        for name in cls.__dict__.get("token_claims", ()):
-            if name not in names:
-                names.append(name)
     claims = {}
-    for name in names:
+    for name in joined_fields(type(user), "token_claims"):
         value = getattr(user, name)
         claims[name] = value.isoformat() if isinstance(value, date) else value
     return claims

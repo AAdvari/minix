@@ -1,5 +1,5 @@
 from minix.core.module import BusinessModule
-from minix.core.modules.auth.entities import BaseUser, EmailPasswordLogin, RefreshTokenEntity
+from minix.core.modules.auth.entities import BaseUser, EmailPasswordLogin, RefreshTokenEntity, joined_fields
 from minix.core.modules.auth.repositories import RefreshTokenRepository, UserRepository
 from minix.core.modules.auth.services import RefreshTokenService, UserService
 from minix.core.modules.auth.controllers import AuthController
@@ -16,6 +16,10 @@ def auth_module(*, user: type[BaseUser]) -> BusinessModule:
     if not issubclass(user, EmailPasswordLogin):
         # The only login method so far; its routes are the ones AuthController serves.
         raise TypeError(f"{user.__name__} needs a login method: class {user.__name__}(BaseUser, EmailPasswordLogin).")
+    unknown = [name for name in joined_fields(user, "register_fields") if name not in user.__table__.columns]
+    unknown += [name for name in joined_fields(user, "token_claims") if not hasattr(user, name)]
+    if unknown:
+        raise TypeError(f"{user.__name__} lists fields it does not have: {', '.join(unknown)}.")
     return (
         BusinessModule('auth')
             .add_binding(user, UserRepository, UserService)

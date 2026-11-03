@@ -14,6 +14,7 @@ class User(BaseUser, EmailPasswordLogin):
     phone: Mapped[str | None] = mapped_column(String(50), nullable=True)
 
     token_claims = ("phone",)
+    register_fields = ("phone",)
 
 
 class ClaimTests(unittest.TestCase):
@@ -65,6 +66,14 @@ class AuthModuleFactoryTests(unittest.TestCase):
         for wrong in (BaseUser, EmailPasswordLogin, dict):
             with self.subTest(wrong=wrong), self.assertRaises(TypeError):
                 auth_module(user=wrong)
+
+    def test_rejects_listed_fields_the_user_does_not_have(self):
+        class UserWithTypo(BaseUser, EmailPasswordLogin):
+            __tablename__ = "auth_users_with_typo"
+            register_fields = ("frist_name",)
+
+        with self.assertRaisesRegex(TypeError, "frist_name"):
+            auth_module(user=UserWithTypo)
 
     def test_needs_a_login_method(self):
         class UserWithoutLogin(BaseUser):
@@ -132,8 +141,8 @@ class AuthApiTests(unittest.TestCase):
             conn.execute(text("TRUNCATE auth_refresh_tokens, auth_users RESTART IDENTITY CASCADE"))
         self.settings.AUTH_ACCESS_TOKEN_TTL = 900
 
-    def register(self, email="emad@example.com", password="correct horse"):
-        return self.client.post("/auth/register", json={"email": email, "password": password})
+    def register(self, email="emad@example.com", password="correct horse", **fields):
+        return self.client.post("/auth/register", json={"email": email, "password": password, **fields})
 
     def login(self, email="emad@example.com", password="correct horse"):
         return self.client.post("/auth/login", json={"email": email, "password": password})
@@ -161,6 +170,25 @@ class AuthApiTests(unittest.TestCase):
         me = self.me(self.login().json()["access_token"]).json()
 
         self.assertEqual(me["phone"], "+43 1 234")
+
+    def test_register_accepts_the_fields_the_user_class_lists(self):
+        registered = self.register(phone="+43 1 234")
+
+        self.assertEqual(registered.status_code, 201)
+        self.assertEqual(registered.json(), {"id": 1, "email": "emad@example.com", "phone": "+43 1 234"})
+        self.assertEqual(self.me(self.login().json()["access_token"]).json()["phone"], "+43 1 234")
+
+    def test_register_ignores_fields_the_user_class_does_not_list(self):
+        from sqlalchemy import text
+
+        self.register(is_active=False, id=99)
+        with self.engine.connect() as conn:
+            row = conn.execute(text("SELECT id, is_active FROM auth_users")).one()
+
+        self.assertEqual(tuple(row), (1, True))
+
+    def test_register_checks_the_length_of_listed_fields(self):
+        self.assertEqual(self.register(phone="9" * 51).status_code, 422)
 
     def test_email_is_unique_and_case_insensitive(self):
         self.register(email="Emad@Example.com")

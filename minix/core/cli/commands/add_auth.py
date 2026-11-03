@@ -30,7 +30,8 @@ _FILES = {
         "\n"
         "class User(BaseUser, EmailPasswordLogin):\n"
         '    """This project\'s user. Add your own fields here (a name, for example);\n'
-        '    list them in token_claims = ("name",) to put them in the access token."""\n'
+        '    list them in token_claims = ("name",) to put them in the access token,\n'
+        '    and in register_fields = ("name",) to accept them at registration."""\n'
         "\n"
         "    pass\n"
     ),

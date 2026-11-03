@@ -17,9 +17,9 @@ class UserService(SqlService[BaseUser]):
     def get_repository(self) -> UserRepository:
         return self.repository
 
-    def register(self, email: str, password: str) -> BaseUser:
+    def register(self, email: str, password: str, **fields) -> BaseUser:
         # The project's user class, as passed to auth_module(user=...).
-        user = self.get_entity()(email=email.strip().lower(), password=hash_password(password))
+        user = self.get_entity()(email=email.strip().lower(), password=hash_password(password), **fields)
         try:
             return self.save(user)
         except IntegrityError:

@@ -1,9 +1,10 @@
 from fastapi import Depends, HTTPException, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, create_model
 
 from minix.core.controller import Controller
 from minix.core.registry import Registry
 from minix.core.modules.auth.dependencies import CurrentUser, get_current_user
+from minix.core.modules.auth.entities import joined_fields
 from minix.core.modules.auth.services import EmailTaken, RefreshTokenService, UserService
 from minix.core.modules.auth.tokens import access_token_seconds, create_access_token
 
@@ -11,6 +12,21 @@ from minix.core.modules.auth.tokens import access_token_seconds, create_access_t
 class RegisterRequest(BaseModel):
     email: str = Field(max_length=255, pattern=r"^[^@\s]+@[^@\s]+$")
     password: str = Field(min_length=8, max_length=256)
+
+
+def register_request_model(user_class: type) -> type[BaseModel]:
+    """RegisterRequest plus the user class's register_fields, typed and sized from their columns."""
+    fields = {}
+    for name in joined_fields(user_class, "register_fields"):
+        column = user_class.__table__.columns[name]
+        python_type = column.type.python_type
+        length = getattr(column.type, "length", None) if python_type is str else None
+        constraints = {"max_length": length} if length else {}
+        if column.nullable or column.default is not None:
+            fields[name] = (python_type | None, Field(default=None, **constraints))
+        else:
+            fields[name] = (python_type, Field(**constraints))
+    return create_model("RegisterRequest", __base__=RegisterRequest, **fields)
 
 
 class LoginRequest(BaseModel):
@@ -36,12 +52,15 @@ class AuthController(Controller):
         }
 
     def register(self, body: RegisterRequest, response: Response):
+        # Only fields the client actually sent, so a column's own default still applies.
+        fields = body.model_dump(exclude_unset=True, exclude={"email", "password"})
         try:
-            user = Registry().get(UserService).register(body.email, body.password)
+            user = Registry().get(UserService).register(body.email, body.password, **fields)
         except EmailTaken:
             raise HTTPException(status_code=409, detail="This email is already registered")
         response.status_code = 201
-        return {"id": user.id, "email": user.email}
+        registered = {name: getattr(user, name) for name in joined_fields(type(user), "register_fields")}
+        return {"id": user.id, "email": user.email, **registered}
 
     def login(self, body: LoginRequest):
         user = Registry().get(UserService).authenticate(body.email, body.password)
@@ -69,7 +88,12 @@ class AuthController(Controller):
         return {"id": user.id, **user.claims}
 
     def define_routes(self):
-        self.add_api_route("/register", self.register, methods=["POST"], tags=["Auth"])
+        request_model = register_request_model(Registry().get(UserService).get_entity())
+
+        def register(body: request_model, response: Response):
+            return self.register(body, response)
+
+        self.add_api_route("/register", register, methods=["POST"], tags=["Auth"])
         self.add_api_route("/login", self.login, methods=["POST"], tags=["Auth"])
         self.add_api_route("/refresh", self.refresh, methods=["POST"], tags=["Auth"])
         self.add_api_route("/logout", self.logout, methods=["POST"], tags=["Auth"])

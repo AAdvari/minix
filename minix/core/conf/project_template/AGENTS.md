@@ -166,7 +166,7 @@ minix add auth
 minix db makemigrations -m "add auth" && minix db migrate
 ```
 
-Add project fields to `User`; list them in `token_claims = ("name",)` to put them in the access token (added to the login mixin's claims, never replacing them).
+Add project fields to `User`; list them in `token_claims = ("name",)` to put them in the access token (added to the login mixin's claims, never replacing them) and in `register_fields = ("name",)` to accept them at `POST /auth/register`.
 Protect a route with `user: CurrentUser = Depends(get_current_user)`.
 
 ---
