@@ -12,7 +12,7 @@ BEARER_SCHEME = HTTPBearer(auto_error=False)
 @dataclass
 class CurrentUser:
     id: int
-    # The user's token_claims fields, as they were at login.
+    # The user's token_claims fields and claim function results, as they were at login or the last refresh.
     claims: dict
 
 

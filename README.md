@@ -856,6 +856,15 @@ The user is built from two parts, both stored in the table `auth_users`:
 
 `token_claims` lists the fields the access token carries besides the user id. Each class lists only its own fields and minix joins the lists of all of them, so nothing is overridden and the order of the base classes does not matter: the token above carries `email` (from `EmailPasswordLogin`) and `name`. Dates are sent as ISO strings. `register_fields` works the same way for `POST /auth/register`: it accepts `email`, `password` and exactly the listed fields, typed and length-checked from their columns. Fields that are not listed, such as `is_active`, cannot be set at registration. `auth_module()` refuses to start if either list names a field the user does not have.
 
+Claims that are not columns of the user row, such as the organizations a user belongs to, come from claim functions. Each takes the user and returns a dict; they run at login and at every refresh, so the claims are at most one access-token lifetime old. Like `token_claims`, they only add claims and never replace one:
+
+```python
+def org_claims(user) -> dict:
+    return {"org_ids": [seat.org_id for seat in seats_of(user.id)]}
+
+UsersModule = auth_module(user=User, claims=[org_claims])
+```
+
 | Route | Does |
 |---|---|
 | `POST /auth/register` | Create a user (`email`, `password` of at least 8 characters, and the user's `register_fields`) |

@@ -39,13 +39,15 @@ class RefreshTokenRequest(BaseModel):
 
 
 class AuthController(Controller):
+    # Set on the subclass auth_module() makes: functions that add claims from outside the user row.
+    claim_functions: tuple = ()
 
     def get_prefix(self) -> str:
         return "/auth"
 
     def _tokens(self, user, refresh_token: str) -> dict:
         return {
-            "access_token": create_access_token(user),
+            "access_token": create_access_token(user, self.claim_functions),
             "token_type": "bearer",
             "expires_in": access_token_seconds(),
             "refresh_token": refresh_token,

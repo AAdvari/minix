@@ -7,7 +7,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from minix.core.modules.auth import BaseUser, EmailPasswordLogin, auth_module
 from minix.core.modules.auth.passwords import hash_password, verify_password
-from minix.core.modules.auth.tokens import token_claims
+from minix.core.modules.auth.tokens import decode_access_token, token_claims
 
 
 class User(BaseUser, EmailPasswordLogin):
@@ -42,6 +42,23 @@ class ClaimTests(unittest.TestCase):
 
         self.assertEqual(token_claims(user)["created_at"], "2026-11-03T12:00:00")
 
+    def test_claim_functions_add_claims_that_are_not_user_columns(self):
+        user = User(email="emad@example.com", phone="+43 1 234")
+
+        self.assertEqual(token_claims(user, [lambda user: {"org_ids": [1, 5]}]), {"email": "emad@example.com", "phone": "+43 1 234", "org_ids": [1, 5]})
+
+    def test_a_claim_function_cannot_replace_another_claim(self):
+        def email_again(user):
+            return {"email": "someone@example.com"}
+
+        def subject(user):
+            return {"sub": "1"}
+
+        user = User(email="emad@example.com")
+        for function in (email_again, subject):
+            with self.assertRaises(ValueError):
+                token_claims(user, [function])
+
 
 class PasswordTests(unittest.TestCase):
     def test_hash_is_pbkdf2_sha256_with_600000_iterations(self):
@@ -74,6 +91,10 @@ class AuthModuleFactoryTests(unittest.TestCase):
 
         with self.assertRaisesRegex(TypeError, "frist_name"):
             auth_module(user=UserWithTypo)
+
+    def test_claims_must_be_functions(self):
+        with self.assertRaises(TypeError):
+            auth_module(user=User, claims=["org_ids"])
 
     def test_needs_a_login_method(self):
         class UserWithoutLogin(BaseUser):
@@ -119,7 +140,9 @@ class AuthApiTests(unittest.TestCase):
         ))
         Registry().register(SqlConnector, connector)
         settings.SECRET_KEY = "test-secret-long-enough-for-hs256-signing"
-        bootstrap_from_settings(modules=[auth_module(user=User)], connectors=[])
+        # Each test sets the claims it wants the claim function to add.
+        cls.extra_claims = {}
+        bootstrap_from_settings(modules=[auth_module(user=User, claims=[lambda user: dict(cls.extra_claims)])], connectors=[])
         cls.engine = connector.get_engine()
         cls.tables = [User.__table__, RefreshTokenEntity.__table__]
         Base.metadata.create_all(cls.engine, tables=cls.tables)
@@ -140,6 +163,7 @@ class AuthApiTests(unittest.TestCase):
         with self.engine.begin() as conn:
             conn.execute(text("TRUNCATE auth_refresh_tokens, auth_users RESTART IDENTITY CASCADE"))
         self.settings.AUTH_ACCESS_TOKEN_TTL = 900
+        self.extra_claims.clear()
 
     def register(self, email="emad@example.com", password="correct horse", **fields):
         return self.client.post("/auth/register", json={"email": email, "password": password, **fields})
@@ -170,6 +194,17 @@ class AuthApiTests(unittest.TestCase):
         me = self.me(self.login().json()["access_token"]).json()
 
         self.assertEqual(me["phone"], "+43 1 234")
+
+    def test_claim_functions_run_again_at_every_refresh(self):
+        self.extra_claims["org_ids"] = [1]
+        self.register()
+        tokens = self.login().json()
+
+        self.extra_claims["org_ids"] = [1, 5]
+        refreshed = self.client.post("/auth/refresh", json={"refresh_token": tokens["refresh_token"]}).json()
+
+        self.assertEqual(decode_access_token(tokens["access_token"])["org_ids"], [1])
+        self.assertEqual(decode_access_token(refreshed["access_token"])["org_ids"], [1, 5])
 
     def test_register_accepts_the_fields_the_user_class_lists(self):
         registered = self.register(phone="+43 1 234")

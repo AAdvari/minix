@@ -9,6 +9,8 @@ from joserfc.jwk import OctKey
 from minix.core.conf import settings
 from minix.core.modules.auth.entities import joined_fields
 
+REGISTERED_CLAIMS = ("sub", "iat", "exp")
+
 
 def _secret() -> str:
     if not settings.SECRET_KEY:
@@ -24,19 +26,24 @@ def _key() -> OctKey:
     return OctKey.import_key(_secret())
 
 
-def token_claims(user) -> dict:
-    """The ``token_claims`` field names of every class the user is built from, joined."""
-    claims = {}
-    for name in joined_fields(type(user), "token_claims"):
-        value = getattr(user, name)
-        claims[name] = value.isoformat() if isinstance(value, date) else value
-    return claims
+def token_claims(user, claim_functions=()) -> dict:
+    """The ``token_claims`` fields of every class the user is built from, then what each claim function adds.
+
+    Claims are only added: a claim function can't replace a field or another function's claim.
+    """
+    claims = {name: getattr(user, name) for name in joined_fields(type(user), "token_claims")}
+    for function in claim_functions:
+        for name, value in function(user).items():
+            if name in claims or name in REGISTERED_CLAIMS:
+                raise ValueError(f"{function.__name__} sets the claim {name!r}, which is already set.")
+            claims[name] = value
+    return {name: value.isoformat() if isinstance(value, date) else value for name, value in claims.items()}
 
 
-def create_access_token(user) -> str:
+def create_access_token(user, claim_functions=()) -> str:
     now = int(time.time())
     claims = {
-        **token_claims(user),
+        **token_claims(user, claim_functions),
         "sub": str(user.id),
         "iat": now,
         "exp": now + access_token_seconds(),
