@@ -11,6 +11,7 @@ from minix.core.cli.commands import add_rag as add_rag_cmd
 from minix.core.cli.commands import db as db_cmd
 from minix.core.cli.commands import init as init_cmd
 from minix.core.cli.commands import sync_agents as sync_agents_cmd
+from minix.core.cli.commands import sync_docker as sync_docker_cmd
 
 
 def register(app: typer.Typer) -> None:
@@ -34,8 +35,13 @@ def register(app: typer.Typer) -> None:
     app.add_typer(add_app, name="add")
 
     sync_app = typer.Typer(
-        help="Refresh Minix-managed files in a project.\n\n  minix sync agents [--path PATH] [--check]",
+        help=(
+            "Refresh Minix-managed files in a project.\n\n"
+            "  minix sync agents [--path PATH] [--check]\n\n"
+            "  minix sync docker [--features postgresql,rag] [--path PATH] [--check]"
+        ),
         no_args_is_help=True,
     )
     sync_app.command("agents")(sync_agents_cmd.agents)
+    sync_app.command("docker")(sync_docker_cmd.docker)
     app.add_typer(sync_app, name="sync")

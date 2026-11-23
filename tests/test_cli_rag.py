@@ -57,7 +57,7 @@ class RagCliTests(unittest.TestCase):
             self.assertEqual(values["LLM_MODEL"], "gpt-4o")
             self.assertEqual(values["EMBEDDING_DIMENSION"], "1536")
             self.assertEqual(values["QDRANT_URL"], "http://localhost:6333")
-        dockerfile = (self.root / "Dockerfile").read_text()
+        dockerfile = (self.root / ".minix/Dockerfile").read_text()
         self.assertIn("poppler-utils", dockerfile)
         self.assertRegex(dockerfile, r'pip install "minix\[[^\]]*rag[^\]]*\]~=0\.3\.0"')
         self.assertNotIn("__BEGIN_", source + dockerfile)
@@ -66,13 +66,13 @@ class RagCliTests(unittest.TestCase):
         self.init()
         self.assertNotIn("RagModule", (self.root / "config.py").read_text())
         self.assertNotIn("LLM_MODEL", (self.root / ".env").read_text())
-        self.assertNotIn("qdrant:", (self.root / "docker-compose.yml").read_text())
-        self.assertNotIn("poppler", (self.root / "Dockerfile").read_text())
+        self.assertNotIn("qdrant:", (self.root / "compose.yaml").read_text())
+        self.assertNotIn("poppler", (self.root / ".minix/Dockerfile").read_text())
 
     def test_init_rag_enables_dependencies_even_with_no_extras(self):
         self.init("--rag")
         self.assert_rag_project()
-        compose = (self.root / "docker-compose.yml").read_text()
+        compose = (self.root / "compose.yaml").read_text()
         self.assertIn("  postgres:", compose)
         self.assertIn("  qdrant:", compose)
         self.assertIn("qdrant_connections", (self.root / "config.py").read_text())
@@ -91,18 +91,16 @@ class RagCliTests(unittest.TestCase):
         self.init()
         with (self.root / ".env").open("a") as stream:
             stream.write("\nLLM_MODEL=custom/model\nOPENAI_API_KEY=keep-me\nQDRANT_PORT=7333\n")
-        base_compose = (self.root / "docker-compose.yml").read_bytes()
         self.invoke("add", "rag")
         env = dotenv_values(self.root / ".env")
         self.assertEqual(env["LLM_MODEL"], "custom/model")
         self.assertEqual(env["OPENAI_API_KEY"], "keep-me")
         self.assertEqual(env["QDRANT_PORT"], "7333")
         self.assertEqual(env["QDRANT_URL"], "http://localhost:7333")
-        self.assertEqual((self.root / "docker-compose.yml").read_bytes(), base_compose)
-        override = (self.root / "docker-compose.rag.yml").read_text()
-        self.assertIn("  qdrant:", override)
-        self.assertIn("  celery_worker:", override)
-        self.assertIn("QDRANT_URL: http://qdrant:6333", override)
+        compose = (self.root / "compose.yaml").read_text()
+        self.assertIn("  qdrant:", compose)
+        self.assertIn("QDRANT_URL: http://qdrant:6333", compose)
+        self.assertIn("poppler-utils", (self.root / ".minix/Dockerfile").read_text())
         previous = self.snapshot()
         result = self.invoke("add", "rag")
         self.assertIn("already enabled", result.output)
@@ -110,13 +108,22 @@ class RagCliTests(unittest.TestCase):
 
     def test_add_rag_does_not_duplicate_init_dependencies(self):
         self.init("--rag", "--qdrant-port", "7333")
-        dockerfile = (self.root / "Dockerfile").read_bytes()
+        docker_files = {name: (self.root / name).read_bytes() for name in ("compose.yaml", ".minix/Dockerfile")}
         self.invoke("add", "rag")
-        self.assertEqual((self.root / "Dockerfile").read_bytes(), dockerfile)
-        override = (self.root / "docker-compose.rag.yml").read_text()
-        self.assertNotIn("image: qdrant", override)
-        self.assertIn("QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY:?", override)
+        self.assertEqual({name: (self.root / name).read_bytes() for name in docker_files}, docker_files)
+        self.assertEqual((self.root / "compose.yaml").read_text().count("image: qdrant"), 1)
         self.assertEqual(dotenv_values(self.root / ".env")["QDRANT_URL"], "http://localhost:7333")
+
+    def test_add_rag_never_edits_the_projects_own_docker_files(self):
+        self.init()
+        # The developer renames a service and adds their own build step.
+        (self.root / "compose.override.yaml").write_text("services:\n  web:\n    image: nginx\n")
+        (self.root / "Dockerfile").write_text("FROM minix-base\nRUN echo custom\n")
+        mine = {name: (self.root / name).read_bytes() for name in ("compose.override.yaml", "Dockerfile")}
+        self.invoke("add", "rag")
+        self.assertEqual({name: (self.root / name).read_bytes() for name in mine}, mine)
+        self.assertIn("  qdrant:", (self.root / "compose.yaml").read_text())
+        self.assertIn("poppler-utils", (self.root / ".minix/Dockerfile").read_text())
 
     def test_inline_list_comments_and_unicode_survive_without_running_config(self):
         config = self.root / "config.py"
@@ -141,13 +148,19 @@ class RagCliTests(unittest.TestCase):
         self.assertIn("requires PostgreSQL", result.output)
         self.assertEqual(self.snapshot(), previous)
 
-    def test_override_conflict_does_not_partially_modify_project(self):
+    def test_old_docker_layout_is_left_alone_with_steps_to_move(self):
         self.init()
-        (self.root / "docker-compose.rag.yml").write_text("# user customization\n")
-        previous = self.snapshot()
-        result = self.invoke("add", "rag", success=False)
-        self.assertIn("already exists", result.output)
-        self.assertEqual(self.snapshot(), previous)
+        (self.root / "docker-compose.yml").write_text("services:\n  app:\n    build: .\n")
+        docker_files = {
+            name: (self.root / name).read_bytes()
+            for name in ("docker-compose.yml", "compose.yaml", ".minix/Dockerfile", ".minix/docker.toml")
+        }
+        result = self.invoke("add", "rag")
+        self.assertIn("Docker files were not updated", result.output)
+        self.assertIn("compose.override.yaml", result.output)
+        self.assertEqual({name: (self.root / name).read_bytes() for name in docker_files}, docker_files)
+        # Everything except Docker is still enabled.
+        self.assertIn('"minix.core.modules.rag.RagModule"', (self.root / "config.py").read_text())
 
     def test_dynamic_module_list_fails_without_modifying_files(self):
         (self.root / "config.py").write_text(
@@ -195,24 +208,24 @@ class RagCliTests(unittest.TestCase):
         key = dotenv_values(self.root / ".env")["QDRANT_API_KEY"]
         self.assertRegex(key, r"^[0-9a-f]{48}$")
         self.assertEqual(dotenv_values(self.root / ".env.example")["QDRANT_API_KEY"], "change-me")
-        override = (self.root / "docker-compose.rag.yml").read_text()
-        self.assertNotIn("QDRANT_API_KEY:-", override)
-        self.assertIn("QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY:?", override)
+        compose = (self.root / "compose.yaml").read_text()
+        self.assertNotIn("QDRANT_API_KEY:-", compose)
+        self.assertIn("QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY:?", compose)
 
     def test_init_rag_writes_a_real_qdrant_api_key(self):
         self.init("--rag")
         self.assertRegex(dotenv_values(self.root / ".env")["QDRANT_API_KEY"], r"^[0-9a-f]{48}$")
         self.assertEqual(dotenv_values(self.root / ".env.example")["QDRANT_API_KEY"], "change-me")
-        self.assertNotIn("QDRANT_API_KEY:-", (self.root / "docker-compose.yml").read_text())
+        self.assertNotIn("QDRANT_API_KEY:-", (self.root / "compose.yaml").read_text())
 
-    def test_add_rag_loads_the_override_through_compose_file(self):
+    def test_add_rag_needs_no_compose_file_setting(self):
         self.init()
         with (self.root / ".env").open("a") as stream:
             stream.write("\nQDRANT_API_KEY=keep-me\n")
         result = self.invoke("add", "rag")
         env = dotenv_values(self.root / ".env")
-        self.assertEqual(env["COMPOSE_FILE"], "docker-compose.yml:docker-compose.rag.yml")
-        self.assertEqual(env["COMPOSE_PATH_SEPARATOR"], ":")
+        # Compose finds compose.yaml and compose.override.yaml by itself.
+        self.assertNotIn("COMPOSE_FILE", env)
         self.assertEqual(env["QDRANT_API_KEY"], "keep-me")
         self.assertIn("Start services: docker compose up --build", result.output)
 

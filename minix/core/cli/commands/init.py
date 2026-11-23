@@ -14,32 +14,22 @@ from minix.core.cli.commands.init_prompts import (
     sql_driver_defaults,
 )
 from minix.core.cli.commands.init_scaffold import (
-    apply_feature_blocks,
+    DEFAULT_PORTS as _DEFAULT_PORTS,
     minix_pip_install_spec,
+    render_template,
     resolve_minix_extras,
 )
 from minix.core.cli.commands.agent_guidance import ManagedBlockError
 from minix.core.cli.commands.sync_agents import sync_project
+from minix.core.cli.commands.sync_docker import DockerLayoutError, sync_docker
 from minix.core.migrations.scaffold import scaffold_connection
 
 _TEMPLATE_DIR = Path(__file__).resolve().parents[2] / "conf" / "project_template"
 _SETTINGS_MODULE_LINE = "MINIX_SETTINGS_MODULE=config"
 
-_DEFAULT_PORTS = {
-    "APP_PORT": 8000,
-    "REDIS_PORT": 6379,
-    "QDRANT_PORT": 6333,
-    "QDRANT_GRPC_PORT": 6334,
-    "OBJECT_STORAGE_PORT": 9000,
-    "OBJECT_STORAGE_CONSOLE_PORT": 9001,
-    "MLFLOW_PORT": 5000,
-}
-
 _OPTIONAL_FILES = (
     ".env.example",
     ".gitignore",
-    "Dockerfile",
-    "docker-compose.yml",
     ".dockerignore",
     "entries/__init__.py",
     "entries/api.py",
@@ -103,28 +93,6 @@ def _sql_features(drivers: list[str]) -> set[str]:
         if driver != primary:
             features.add(f"{driver}_secondary")
     return features
-
-
-def _render(
-    content: str,
-    *,
-    app_name: str,
-    ports: dict[str, int],
-    features: set[str],
-    placeholders: dict[str, str],
-    pip_spec: str | None = None,
-) -> str:
-    rendered = apply_feature_blocks(content, features)
-    rendered = rendered.replace("my_project", app_name)
-    rendered = rendered.replace("__MINIX_PIP_SPEC__", pip_spec or minix_pip_install_spec(features))
-    for key, value in placeholders.items():
-        rendered = rendered.replace(f"__{key}__", value)
-    for key, value in ports.items():
-        rendered = rendered.replace(f"__{key}__", str(value))
-    app_port = ports.get("APP_PORT")
-    if app_port is not None and "\nEXPOSE 8000\n" in rendered:
-        rendered = rendered.replace("\nEXPOSE 8000\n", f"\nEXPOSE {app_port}\n", 1)
-    return rendered
 
 
 def init(
@@ -276,8 +244,8 @@ def init(
         pip_spec=minix_pip_install_spec(features),
     )
 
-    config = _render((_TEMPLATE_DIR / "config.py").read_text(), **render_kw)
-    env_example = _render((_TEMPLATE_DIR / ".env.example").read_text(), **render_kw)
+    config = render_template((_TEMPLATE_DIR / "config.py").read_text(), **render_kw)
+    env_example = render_template((_TEMPLATE_DIR / ".env.example").read_text(), **render_kw)
     env = _env_file_content(env_example)
     # The committed example keeps a placeholder; the local .env gets a real key.
     env = env.replace("QDRANT_API_KEY=change-me\n", f"QDRANT_API_KEY={secrets.token_hex(24)}\n")
@@ -296,11 +264,21 @@ def init(
         created.append(".env")
 
     for relative in _OPTIONAL_FILES:
-        content = _render(
+        content = render_template(
             (_TEMPLATE_DIR / relative).read_text(),
             **render_kw,
         )
         _write_if_missing(root, relative, content, created)
+
+    # Minix owns compose.yaml and .minix/; Dockerfile and compose.override.yaml are the developer's.
+    try:
+        for relative, status in sync_docker(root, features=features, ports=ports):
+            if status == "kept":
+                typer.echo(f"kept existing {relative}")
+            elif status != "unchanged":
+                created.append(relative)
+    except DockerLayoutError as exc:
+        typer.echo(f"Docker files not generated: {exc}")
 
     # Agent guidance keeps project text outside its managed block (see `minix sync agents`).
     created.extend(rel for rel, status in sync_project(root) if status != "unchanged")

@@ -734,13 +734,15 @@ from installed packages. `--rag --no-extras` still includes the RAG requirements
 MySQL alone is rejected; when both SQL drivers are selected, PostgreSQL is primary.
 
 `minix add rag` preserves existing settings and secrets, registers missing modules,
-adds missing keys to `.env` and `.env.example`, adds the `rag` extra to the minix
-requirement in `pyproject.toml` (PEP 621 or Poetry) or `requirements.txt`, and updates
-the Dockerfile dependencies. It creates `docker-compose.rag.yml` for Qdrant and the
-app/worker connections, and sets `COMPOSE_FILE` in `.env` so a plain
-`docker compose up --build` loads it. Qdrant requires `QDRANT_API_KEY` (it rejects
-every request when the key is set but empty): `.env` gets a random key and
-`.env.example` a `change-me` placeholder.
+adds missing keys to `.env` and `.env.example`, and adds the `rag` extra to the minix
+requirement in `pyproject.toml` (PEP 621 or Poetry) or `requirements.txt`. It adds
+`rag` to the project's [Docker features](#docker-files) and regenerates the Docker
+files minix owns: `compose.yaml` gains Qdrant and the app connections, and the base
+image gains Poppler and the `rag` extra. Your `Dockerfile` and `compose.override.yaml`
+are never edited. In a project still on the old layout (`docker-compose.yml`), Docker
+files are left alone and the command prints how to move. Qdrant requires
+`QDRANT_API_KEY` (it rejects every request when the key is set but empty): `.env` gets
+a random key and `.env.example` a `change-me` placeholder.
 
 Repeated `minix add rag` calls leave the generated files unchanged. Afterwards,
 reinstall (for example `poetry lock && poetry install`), install Poppler for local
@@ -978,8 +980,8 @@ Values come from the environment / `.env`, with defaults on the `Settings` class
 minix init my_project
 ```
 
-This creates `config.py`, `.env`, `.env.example`, `Dockerfile`,
-`docker-compose.yml`, and `entries/`. The name argument sets `app_name`;
+This creates `config.py`, `.env`, `.env.example`, the [Docker files](#docker-files),
+and `entries/`. The name argument sets `app_name`;
 optional `--*-port` flags set Docker / env port defaults.
 `.env` includes `MINIX_SETTINGS_MODULE=config`.
 
@@ -1159,6 +1161,7 @@ minix add module --help
 | New feature module | `minix add module MODULE_NAME` |
 | Add to existing module | `minix add controller\|task\|periodic\|helper\|consumer\|binding [NAME] --module=MODULE` |
 | Refresh coding-agent guidance | `minix sync agents` (`--check` to verify) |
+| Regenerate the Docker files minix owns | `minix sync docker` (`--check` to verify) |
 | Version | `minix -v` / `minix --version` |
 
 ### Global options
@@ -1220,8 +1223,11 @@ installs the engines you selected.
 | `.env.example` | Documented env keys with copy instructions (commit this) |
 | `.env` | Local overrides without the copy header (gitignored) |
 | `.gitignore` | Python / IDE / dotenv ignores |
-| `Dockerfile` | App image (`pip install "minix~=X.Y.Z"` / extras from PyPI) |
-| `docker-compose.yml` | PostgreSQL or MySQL, Redis, MinIO, API, Celery; optional Qdrant / ClickHouse / MLflow |
+| `compose.yaml` | **Minix-owned.** PostgreSQL or MySQL, Redis, MinIO, API, Celery; optional Qdrant / ClickHouse / MLflow |
+| `.minix/Dockerfile` | **Minix-owned.** Base image: system packages and `pip install "minix[…]~=X.Y.Z"` |
+| `.minix/docker.toml` | **Minix-owned.** The features and ports the two files above are generated from |
+| `Dockerfile` | **Yours.** App image, built `FROM minix-base` |
+| `compose.override.yaml` | **Yours.** Your Compose changes, merged into `compose.yaml` by service name |
 | `.dockerignore` | Build context excludes |
 | `AGENTS.md` | Rules for AI coding agents (CLI, decision flow, upstream-first) inside a Minix-managed block |
 | `CLAUDE.md` | Imports `AGENTS.md` for Claude Code; add project rules below the managed block |
@@ -1238,16 +1244,18 @@ installs the engines you selected.
 **Behavior:**
 
 - Fails with exit code `1` if `config.py` or `settings.py` already exists.
-- Existing optional files (`.env`, `.gitignore`, Docker files, `entries/`) are kept
-  (`.env` only gains `MINIX_SETTINGS_MODULE` when missing).
-- Port flags bake defaults into `Dockerfile`, `docker-compose.yml`, `.env`, and `config.py`.
+- Existing optional files (`.env`, `.gitignore`, `Dockerfile`, `compose.override.yaml`,
+  `entries/`) are kept (`.env` only gains `MINIX_SETTINGS_MODULE` when missing). Next to an
+  old `docker-compose.yml`, no Docker files are generated (see [Docker files](#docker-files)).
+- Port flags bake defaults into `compose.yaml` (recorded in `.minix/docker.toml`),
+  `Dockerfile`, `.env`, and `config.py`.
 - **SQL choice** (one or more) selects compose services, pip extras
   (`minix[postgresql]` / `minix[mysql]`), Dockerfile client libs, and
   `DATABASES` entries. If both are selected, PostgreSQL is the primary
   `default` connection and MySQL is registered as `DATABASES["mysql"]`.
 - **Optional extras:** Non-SQL extras can still be inferred from the current
   environment (e.g. `minix[vdb]`). Override with `--extras …` or `--no-extras`.
-- **Version pin:** The Dockerfile uses a compatible release on the installed minor
+- **Version pin:** The base image uses a compatible release on the installed minor
   (e.g. ``minix~=0.2.3`` → latest ``0.2.x`` ≥ ``0.2.3``, not ``0.3``), capped to
   the newest version **published on PyPI** so a local unreleased build cannot
   break `docker compose build`. Prefer letting `minix init` manage the pin.
@@ -1270,6 +1278,59 @@ pip install "minix[postgresql]"
 pip install "minix[mysql]"
 pip install "minix[postgresql,mysql]"
 ```
+
+### Docker files
+
+Minix and you never edit the same file. Minix owns two files and regenerates them
+whole whenever a command changes what the project needs (`minix init`, `minix add rag`,
+`minix sync docker`), so it never has to read or patch what you wrote:
+
+| File | Owner | What it is |
+|------|-------|------------|
+| `compose.yaml` | minix | Databases, Redis, MinIO, the API and Celery services, plus what the project's features add (Qdrant for RAG, MLflow for AI, …) |
+| `.minix/Dockerfile` | minix | Base image `minix-base`: Python, the system packages and the `minix[…]` extras the features need |
+| `.minix/docker.toml` | minix | The features and ports the two files above are generated from |
+| `compose.override.yaml` | you | Your changes. Compose loads it automatically and merges it into `compose.yaml` by service name |
+| `Dockerfile` | you | The app image. It starts `FROM minix-base`; add your own build steps below that |
+
+Change anything Compose runs in `compose.override.yaml`: other commands, ports, extra
+services, the base image's Python version. `!reset` removes a value minix set:
+
+```yaml
+services:
+  celery_worker:
+    command: celery -A entries.worker.Worker worker --loglevel=info --concurrency=4
+  minix-base:
+    build:
+      args:
+        PYTHON_VERSION: "3.13"
+  app:
+    ports: !reset []
+  my_service:
+    image: nginx
+```
+
+`docker compose build` builds `minix-base` first (it is never started). Without
+Compose, build the base yourself and pass it in:
+`docker build -t my-app-base .minix && docker build --build-context minix-base=docker-image://my-app-base .`
+
+```bash
+minix sync docker                                  # regenerate from .minix/docker.toml
+minix sync docker --features postgresql,rag        # set the features (vdb comes with rag)
+minix sync docker --check                          # exit 1 if the generated files are stale (CI)
+```
+
+Features: `postgresql` and/or `mysql` (PostgreSQL is the default connection when both
+are listed), plus `pgvector`, `vdb`, `clickhouse`, `ai`, `rag`. Run `minix sync docker`
+after upgrading minix to move the base image to the new version. Minix refuses to
+overwrite a `compose.yaml` it did not generate.
+
+**Moving from `docker-compose.yml`** (projects created before this layout, where
+`minix add rag` patched your Compose file): move what you changed into
+`compose.override.yaml`, delete `docker-compose.yml` and `docker-compose.rag.yml`,
+remove `COMPOSE_FILE` and `COMPOSE_PATH_SEPARATOR` from `.env`, run
+`minix sync docker --features <features>`, then start your `Dockerfile` with
+`FROM minix-base` and drop the steps `.minix/Dockerfile` now does.
 
 ### `minix db`
 

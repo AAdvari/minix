@@ -33,6 +33,7 @@ Minix exposes these CLI entry points (nothing else):
 | `minix db init` | Recreate `migrations/<connection>/` (`minix init` already creates it) |
 | `minix db current\|history\|heads\|branches\|show\|check\|stamp\|merge\|edit` | Alembic's command of the same name, run for the project's connections |
 | `minix sync agents [--check]` | Refresh the Minix-managed part of `AGENTS.md` / `CLAUDE.md` and `.claude/skills/minix/` after upgrading Minix |
+| `minix sync docker [--features …] [--check]` | Regenerate the Docker files Minix owns (`compose.yaml`, `.minix/`) |
 
 There is **no** short form like `minix add orders`. Module creation is always:
 
@@ -73,6 +74,9 @@ minix add module <snake_case_name>
     migration that drops a table or column. They change or lose data.
 12. Before finishing a change that touched entities, run `minix db check`; it
     fails when a migration is missing.
+13. **Never edit `compose.yaml` or `.minix/`**: Minix regenerates them. Put Compose
+    changes in `compose.override.yaml` (merged by service name) and image build
+    steps in `Dockerfile`, after `FROM minix-base`.
 
 ---
 
@@ -176,10 +180,11 @@ Protect a route with `user: CurrentUser = Depends(get_current_user)`.
 
 Run in an existing project with `config.py` and PostgreSQL as the default database.
 Registers `ApiKeyModule` and `RagModule`, adds missing RAG environment keys while
-preserving existing values, and adds Docker dependencies (the `rag` extra and
-Poppler), and the `rag` extra on the minix requirement in `pyproject.toml` or
-`requirements.txt`. Creates `docker-compose.rag.yml` for Qdrant (keep the base Compose
-file) and sets `COMPOSE_FILE` and a random `QDRANT_API_KEY` in `.env`.
+preserving existing values, adds the `rag` extra on the minix requirement in
+`pyproject.toml` or `requirements.txt`, and sets a random `QDRANT_API_KEY` in `.env`.
+Adds `rag` to `.minix/docker.toml` and regenerates `compose.yaml` (Qdrant) and
+`.minix/Dockerfile` (Poppler, the `rag` extra); `Dockerfile` and
+`compose.override.yaml` are not touched.
 
 ```bash
 minix add rag

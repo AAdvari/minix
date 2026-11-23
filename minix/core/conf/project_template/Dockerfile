@@ -1,30 +1,11 @@
-FROM python:3.12-slim
-
-WORKDIR /app
-
-RUN apt-get update && \
-    apt-get install -y --no-install-recommends \
-        build-essential \
-        pkg-config \
-# __BEGIN_RAG__
-# Minix RAG dependencies
-        poppler-utils \
-# __END_RAG__
-# __BEGIN_POSTGRESQL__
-        libpq-dev \
-# __END_POSTGRESQL__
-# __BEGIN_MYSQL__
-        default-libmysqlclient-dev \
-# __END_MYSQL__
-    && rm -rf /var/lib/apt/lists/*
-
-RUN pip install --upgrade pip && pip install "__MINIX_PIP_SPEC__"
+# The app image. It builds on minix-base (.minix/Dockerfile), which minix regenerates with the
+# system packages and minix extras the project needs. Add your own steps here: minix never edits
+# this file. Build it with `docker compose build`, which builds minix-base first.
+FROM minix-base
 
 COPY . .
 
-ENV PYTHONUNBUFFERED=1 \
-    MINIX_SETTINGS_MODULE=config \
-    APP_PORT=__APP_PORT__
+ENV APP_PORT=__APP_PORT__
 
 # Numeric default keeps dockerfile-utils happy; `minix init` rewrites this line.
 EXPOSE 8000

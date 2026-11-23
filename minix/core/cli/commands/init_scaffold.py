@@ -2,9 +2,20 @@
 
 from __future__ import annotations
 
+import functools
 import importlib.util
 import re
 from typing import Iterable
+
+DEFAULT_PORTS = {
+    "APP_PORT": 8000,
+    "REDIS_PORT": 6379,
+    "QDRANT_PORT": 6333,
+    "QDRANT_GRPC_PORT": 6334,
+    "OBJECT_STORAGE_PORT": 9000,
+    "OBJECT_STORAGE_CONSOLE_PORT": 9001,
+    "MLFLOW_PORT": 5000,
+}
 
 VALID_MINIX_EXTRAS = frozenset({"postgresql", "pgvector", "mysql", "vdb", "clickhouse", "ai", "rag"})
 _EXTRA_ORDER = ("postgresql", "pgvector", "mysql", "vdb", "clickhouse", "ai", "rag")
@@ -127,6 +138,7 @@ def _latest_pypi_minix_on_minor(major: int, minor: int) -> tuple[int, int, int] 
     return best
 
 
+@functools.cache  # One PyPI lookup per command, however many files pin the version.
 def _minix_version_constraint() -> str:
     """Pin Docker to a PyPI-installable release on the installed minor line.
 
@@ -186,3 +198,27 @@ def apply_feature_blocks(text: str, extras: set[str]) -> str:
         return body if include else ""
 
     return _FEATURE_BLOCK.sub(_repl, text)
+
+
+def render_template(
+    content: str,
+    *,
+    ports: dict[str, int],
+    features: set[str],
+    placeholders: dict[str, str],
+    pip_spec: str,
+    app_name: str | None = None,
+) -> str:
+    """Fill a project template: feature blocks, ``__PLACEHOLDER__`` values, ports, the minix pip spec."""
+    rendered = apply_feature_blocks(content, features)
+    if app_name is not None:
+        rendered = rendered.replace("my_project", app_name)
+    rendered = rendered.replace("__MINIX_PIP_SPEC__", pip_spec)
+    for key, value in placeholders.items():
+        rendered = rendered.replace(f"__{key}__", value)
+    for key, value in ports.items():
+        rendered = rendered.replace(f"__{key}__", str(value))
+    app_port = ports.get("APP_PORT")
+    if app_port is not None and "\nEXPOSE 8000\n" in rendered:
+        rendered = rendered.replace("\nEXPOSE 8000\n", f"\nEXPOSE {app_port}\n", 1)
+    return rendered

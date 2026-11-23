@@ -16,3 +16,4 @@ htmlcov
 .vscode
 *.md
 .env.local
+.minix
