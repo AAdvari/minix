@@ -322,6 +322,30 @@ Nested calls on the same connector use SAVEPOINTs. Custom repository methods
 that call `session.commit()` still join the outer unit (`commit` becomes
 `flush` while the transaction is active).
 
+**Named locks** (one at a time, across threads and processes):
+
+When work must not run twice at once, for example two requests on the same chat,
+hold a named lock for it. It is a database lock (a PostgreSQL advisory lock, or
+MySQL's `GET_LOCK`), so every process on the same database sees it, and it is dropped
+if the process dies.
+
+```python
+from minix.core.connectors import sql_lock
+
+with sql_lock(f"chat-{chat_id}"):  # waits until the lock is free
+    ...
+
+with sql_lock(f"chat-{chat_id}", wait=False) as taken:  # doesn't wait
+    if not taken:
+        ...  # someone else holds it
+```
+
+Equivalent long form: `Registry().get(SqlConnector).lock(name)`. The lock is not
+re-entrant: taking the same name again inside the block waits forever. It holds one
+pooled connection for the whole block, so it needs a direct connection (not a
+transaction-mode pooler such as PgBouncer). PostgreSQL and MySQL/MariaDB; other
+databases raise `NotImplementedError`.
+
 #### Qdrant Repository
 
 ```python

@@ -107,6 +107,15 @@ Read the source when a detail matters; this page is the map.
       Registry().get(OrderSqlService).save(order)
       Registry().get(InvoiceSqlService).save(invoice)
   ```
+- **`sql_lock(name, wait=True, connection="default")`** —
+  `minix/core/connectors/sql_connector/lock.py`. A named lock shared by every process
+  on the same PostgreSQL or MySQL database; yields whether it was taken. Not
+  re-entrant. Long form: `Registry().get(SqlConnector).lock(name)`.
+  ```python
+  with sql_lock(f"chat-{chat_id}", wait=False) as taken:
+      if not taken:
+          return  # someone else is on it
+  ```
 - **`QdrantConnector`** — `minix/core/connectors/qdrant_connector/connector.py`.
 - **`RedisConnector`** — `minix/core/connectors/redis_connector/redis_connector.py`.
 - **`ObjectStorageConnector`** — `minix/core/object_storage/connector.py` (S3/MinIO,

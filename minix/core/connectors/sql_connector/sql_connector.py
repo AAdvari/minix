@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session, sessionmaker, scoped_session
 from sqlalchemy import create_engine, text
 import warnings
 from minix.core.connectors.connector import Connector
+from minix.core.connectors.sql_connector.lock import lock_scope
 from minix.core.connectors.sql_connector.transaction import (
     TransactionalSessionProxy,
     active_session,
@@ -244,6 +245,28 @@ class SqlConnector(Connector):
         """
         with transaction_scope(self) as session:
             yield session
+
+    @contextmanager
+    def lock(self, name: str, wait: bool = True) -> Iterator[bool]:
+        """Hold a named lock for the block, shared by every process using this database (PostgreSQL or MySQL).
+
+        Yields whether it was taken: with ``wait=False`` it isn't when someone else holds it. Not re-entrant:
+        taking the same lock again inside the block waits forever. Holds one pooled connection for the block.
+
+        Prefer the short form ``sql_lock()`` from ``minix.core.connectors`` when using the default registry
+        connector.
+
+        Example::
+
+            with connector.lock(f"chat-{chat_id}"):
+                ...  # one at a time per chat
+
+            with connector.lock(f"chat-{chat_id}", wait=False) as taken:
+                if not taken:
+                    return  # someone else is on it
+        """
+        with lock_scope(self.engine, name, wait) as taken:
+            yield taken
 
     def execute_raw(self, sql: str, params: dict | None = None):
         """Execute one raw SQL statement (bound params) in its own transaction."""
