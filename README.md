@@ -1227,7 +1227,7 @@ installs the engines you selected.
 | `.minix/Dockerfile` | **Minix-owned.** Base image: system packages and `pip install "minix[…]~=X.Y.Z"` |
 | `.minix/docker.toml` | **Minix-owned.** The features and ports the two files above are generated from |
 | `Dockerfile` | **Yours.** App image, built `FROM minix-base` |
-| `compose.override.yaml` | **Yours.** Your Compose changes, merged into `compose.yaml` by service name |
+| `compose.override.yaml` | **Yours, optional.** Your Compose changes, merged into `compose.yaml` by service name; delete it while you have none |
 | `.dockerignore` | Build context excludes |
 | `AGENTS.md` | Rules for AI coding agents (CLI, decision flow, upstream-first) inside a Minix-managed block |
 | `CLAUDE.md` | Imports `AGENTS.md` for Claude Code; add project rules below the managed block |
@@ -1294,7 +1294,7 @@ whole whenever a command changes what the project needs (`minix init`, `minix ad
 | `compose.yaml` | minix | Databases, Redis, MinIO, the API and Celery services, plus what the project's features add (Qdrant for RAG, MLflow for AI, …) |
 | `.minix/Dockerfile` | minix | Base image `minix-base`: Python, the system packages the features need, and (unless `packages = "project"`) the `minix[…]` extras |
 | `.minix/docker.toml` | minix | The settings the two files above are generated from: project name, features, who installs the Python packages, ports |
-| `compose.override.yaml` | you | Your changes. Compose loads it automatically and merges it into `compose.yaml` by service name |
+| `compose.override.yaml` | you | Your changes. Compose loads it automatically when it exists and merges it into `compose.yaml` by service name. Optional: `minix init` creates it as a starting point, and minix never creates it again once you delete it |
 | `Dockerfile` | you | The app image. It starts `FROM minix-base`; add your own build steps below that |
 
 Change anything Compose runs in `compose.override.yaml`: other commands, ports, extra

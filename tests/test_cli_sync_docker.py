@@ -94,11 +94,27 @@ class SyncDockerTests(unittest.TestCase):
         self.assertEqual(self.read("compose.yaml"), generated)
         self.invoke("sync", "docker", "--check")
 
-    def test_missing_project_files_are_created_again(self):
+    def test_a_missing_dockerfile_is_created_again(self):
+        # compose.yaml builds the app from it.
+        self.init()
+        (self.root / "Dockerfile").unlink()
+        result = self.invoke("sync", "docker", "--check", code=1)
+        self.assertIn("created Dockerfile", result.output)
+        self.invoke("sync", "docker")
+        self.assertIn("\nFROM minix-base\n", self.read("Dockerfile"))
+
+    def test_a_deleted_override_stays_deleted(self):
+        # Compose treats the override as optional; only a new project gets one, as a starting point.
         self.init()
         (self.root / "compose.override.yaml").unlink()
+
+        result = self.invoke("sync", "docker", "--check")
+        self.assertNotIn("compose.override.yaml", result.output)
         self.invoke("sync", "docker")
-        self.assertTrue((self.root / "compose.override.yaml").exists())
+        self.invoke("sync", "docker", "--features", "postgresql,ai")
+        self.invoke("add", "rag")
+
+        self.assertFalse((self.root / "compose.override.yaml").exists())
 
     def test_old_layout_is_refused_with_the_steps_to_move(self):
         self.init()

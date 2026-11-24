@@ -12,3 +12,5 @@
 #     image: nginx
 #
 # To remove a value compose.yaml sets, use !reset, e.g. `ports: !reset []`.
+#
+# The file is optional: delete it while you have no changes; minix won't create it again.

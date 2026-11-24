@@ -271,9 +271,12 @@ def init(
         _write_if_missing(root, relative, content, created)
 
     # Minix owns compose.yaml and .minix/; Dockerfile and compose.override.yaml are the developer's.
-    # The Compose project is named after the app, so every checkout of it shares one stack.
+    # The Compose project is named after the app, so every checkout of it shares one stack. Only a new
+    # project gets compose.override.yaml, as a starting point.
     try:
-        docker_files = sync_docker(root, features=features, ports=ports, name=compose_project_name(app_name) or "")
+        docker_files = sync_docker(
+            root, features=features, ports=ports, name=compose_project_name(app_name) or "", new_project=True
+        )
         for relative, status in docker_files:
             if status == "kept":
                 typer.echo(f"kept existing {relative}")
