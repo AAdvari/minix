@@ -21,7 +21,7 @@ from minix.core.cli.commands.init_scaffold import (
 )
 from minix.core.cli.commands.agent_guidance import ManagedBlockError
 from minix.core.cli.commands.sync_agents import sync_project
-from minix.core.cli.commands.sync_docker import DockerLayoutError, sync_docker
+from minix.core.cli.commands.sync_docker import DockerLayoutError, compose_project_name, sync_docker
 from minix.core.migrations.scaffold import scaffold_connection
 
 _TEMPLATE_DIR = Path(__file__).resolve().parents[2] / "conf" / "project_template"
@@ -271,8 +271,10 @@ def init(
         _write_if_missing(root, relative, content, created)
 
     # Minix owns compose.yaml and .minix/; Dockerfile and compose.override.yaml are the developer's.
+    # The Compose project is named after the app, so every checkout of it shares one stack.
     try:
-        for relative, status in sync_docker(root, features=features, ports=ports):
+        docker_files = sync_docker(root, features=features, ports=ports, name=compose_project_name(app_name) or "")
+        for relative, status in docker_files:
             if status == "kept":
                 typer.echo(f"kept existing {relative}")
             elif status != "unchanged":

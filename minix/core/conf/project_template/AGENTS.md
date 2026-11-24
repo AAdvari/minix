@@ -33,7 +33,7 @@ Minix exposes these CLI entry points (nothing else):
 | `minix db init` | Recreate `migrations/<connection>/` (`minix init` already creates it) |
 | `minix db current\|history\|heads\|branches\|show\|check\|stamp\|merge\|edit` | Alembic's command of the same name, run for the project's connections |
 | `minix sync agents [--check]` | Refresh the Minix-managed part of `AGENTS.md` / `CLAUDE.md` and `.claude/skills/minix/` after upgrading Minix |
-| `minix sync docker [--features …] [--check]` | Regenerate the Docker files Minix owns (`compose.yaml`, `.minix/`) |
+| `minix sync docker [--features …] [--packages minix\|project] [--name NAME] [--check]` | Regenerate the Docker files Minix owns (`compose.yaml`, `.minix/`) |
 
 There is **no** short form like `minix add orders`. Module creation is always:
 

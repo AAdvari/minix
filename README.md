@@ -1249,6 +1249,8 @@ installs the engines you selected.
   old `docker-compose.yml`, no Docker files are generated (see [Docker files](#docker-files)).
 - Port flags bake defaults into `compose.yaml` (recorded in `.minix/docker.toml`),
   `Dockerfile`, `.env`, and `config.py`.
+- The Compose project is named after `APP_NAME` (lowercased, e.g. `my-project`), so
+  every checkout of the project shares one stack.
 - **SQL choice** (one or more) selects compose services, pip extras
   (`minix[postgresql]` / `minix[mysql]`), Dockerfile client libs, and
   `DATABASES` entries. If both are selected, PostgreSQL is the primary
@@ -1258,7 +1260,9 @@ installs the engines you selected.
 - **Version pin:** The base image uses a compatible release on the installed minor
   (e.g. ``minix~=0.2.3`` → latest ``0.2.x`` ≥ ``0.2.3``, not ``0.3``), capped to
   the newest version **published on PyPI** so a local unreleased build cannot
-  break `docker compose build`. Prefer letting `minix init` manage the pin.
+  break `docker compose build`. Prefer letting `minix init` manage the pin. A project
+  with a lock file can pin minix there instead (`packages = "project"`, see
+  [Docker files](#docker-files)).
 
 ```bash
 minix init my_app
@@ -1288,8 +1292,8 @@ whole whenever a command changes what the project needs (`minix init`, `minix ad
 | File | Owner | What it is |
 |------|-------|------------|
 | `compose.yaml` | minix | Databases, Redis, MinIO, the API and Celery services, plus what the project's features add (Qdrant for RAG, MLflow for AI, …) |
-| `.minix/Dockerfile` | minix | Base image `minix-base`: Python, the system packages and the `minix[…]` extras the features need |
-| `.minix/docker.toml` | minix | The features and ports the two files above are generated from |
+| `.minix/Dockerfile` | minix | Base image `minix-base`: Python, the system packages the features need, and (unless `packages = "project"`) the `minix[…]` extras |
+| `.minix/docker.toml` | minix | The settings the two files above are generated from: project name, features, who installs the Python packages, ports |
 | `compose.override.yaml` | you | Your changes. Compose loads it automatically and merges it into `compose.yaml` by service name |
 | `Dockerfile` | you | The app image. It starts `FROM minix-base`; add your own build steps below that |
 
@@ -1317,6 +1321,8 @@ Compose, build the base yourself and pass it in:
 ```bash
 minix sync docker                                  # regenerate from .minix/docker.toml
 minix sync docker --features postgresql,rag        # set the features (vdb comes with rag)
+minix sync docker --packages project               # Dockerfile installs the Python packages from the lock
+minix sync docker --name my-app                    # name the Compose project ('' removes the name)
 minix sync docker --check                          # exit 1 if the generated files are stale (CI)
 ```
 
@@ -1324,6 +1330,52 @@ Features: `postgresql` and/or `mysql` (PostgreSQL is the default connection when
 are listed), plus `pgvector`, `vdb`, `clickhouse`, `ai`, `rag`. Run `minix sync docker`
 after upgrading minix to move the base image to the new version. Minix refuses to
 overwrite a `compose.yaml` it did not generate.
+
+What the generated stack does for you:
+
+- **One stack per project.** `compose.yaml` sets `name:` from `.minix/docker.toml`
+  (`minix init` uses `APP_NAME`), so every checkout of the project, worktrees too,
+  uses the same containers and volumes. `-p` or `COMPOSE_PROJECT_NAME` still override it.
+- **Migrations on start.** When the project has `migrations/`, the `app` service runs
+  `minix db migrate` before uvicorn, retrying while the database starts. Set `command`
+  for `app` in `compose.override.yaml` to start without it.
+- **MinIO** runs Chainguard's build (`cgr.dev/chainguard/minio`), because `minio/minio`
+  no longer publishes updates.
+
+**Who installs the Python packages** (`packages` in `.minix/docker.toml`):
+
+| `packages` | Base image | Your `Dockerfile` |
+|------------|------------|-------------------|
+| `minix` (default) | installs `minix[…]~=X.Y.Z` for the features | adds your own steps |
+| `project` | installs no Python packages | installs all of them, minix included, from `poetry.lock` or `requirements.txt` |
+
+With a lock file, choose `project`: the lock is then the only place minix's version
+and extras come from, and the image installs exactly what you run locally. When minix
+creates `Dockerfile` (it is missing), it writes the install step for `poetry.lock`
+(`poetry install --only main --no-root`) or `requirements.txt`. An existing
+`Dockerfile` is never touched, so before you switch, make sure it installs your
+packages, as in:
+
+```dockerfile
+FROM minix-base
+
+COPY pyproject.toml poetry.lock ./
+RUN pip install --upgrade pip && pip install "poetry>=2,<3" \
+    && poetry config virtualenvs.create false \
+    && poetry install --only main --no-root --no-interaction
+
+COPY . .
+```
+
+**Upgrading a project made with minix 0.3.8:** `minix sync docker` keeps its packages
+and adds no name (a new name would mean new, empty volumes); pass `--name` to set
+one. Two things change in `compose.yaml`:
+
+- The `app` service now migrates before it starts. If your `compose.override.yaml`
+  already sets that `command`, you can drop it.
+- MinIO now runs as uid 65532, so a `minio-data` volume an older `minio/minio`
+  container wrote must be handed over once, or MinIO fails with "file access denied":
+  `docker compose run --rm --no-deps --user root --entrypoint chown minio -R 65532:65532 /data`.
 
 **Moving from `docker-compose.yml`** (projects created before this layout, where
 `minix add rag` patched your Compose file): move what you changed into
