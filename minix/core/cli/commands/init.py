@@ -15,13 +15,16 @@ from minix.core.cli.commands.init_prompts import (
 )
 from minix.core.cli.commands.init_scaffold import (
     DEFAULT_PORTS as _DEFAULT_PORTS,
+    VALID_MINIX_EXTRAS,
     minix_pip_install_spec,
     render_template,
     resolve_minix_extras,
 )
+from minix.core.cli.commands import project_requirements
 from minix.core.cli.commands.agent_guidance import ManagedBlockError
 from minix.core.cli.commands.sync_agents import sync_project
-from minix.core.cli.commands.sync_docker import DockerLayoutError, compose_project_name, sync_docker
+from minix.core.cli.commands.sync_docker import GENERATED_FILES, OVERRIDE, DockerLayoutError
+from minix.core.cli.commands.sync_docker import plan as docker_plan
 from minix.core.migrations.scaffold import scaffold_connection
 
 _TEMPLATE_DIR = Path(__file__).resolve().parents[2] / "conf" / "project_template"
@@ -83,6 +86,58 @@ def _write_if_missing(root: Path, relative: str, content: str, created: list[str
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(content)
     created.append(relative)
+
+
+def _ensure_minix_requirement(root: Path, extras: set[str], spec: str, created: list[str]) -> str | None:
+    """Make the project's minix requirement ask for ``extras``; return what to tell the developer.
+
+    The first of pyproject.toml and requirements.txt that requires minix gains the missing extras. Without
+    one, requirements.txt gets ``spec``; a pyproject.toml without minix is not edited.
+    """
+    requirement = project_requirements.find(root)
+    if requirement is not None:
+        path = root / requirement.file
+        text = path.read_text()
+        updated = project_requirements.with_extras(
+            text, requirement.file == "pyproject.toml", extras - requirement.extras
+        )
+        if updated == text:
+            return None
+        path.write_text(updated)
+        created.append(requirement.file)
+        if requirement.file == "pyproject.toml":
+            return "Added minix extras in pyproject.toml; reinstall (e.g. poetry lock && poetry install)."
+        return "Added minix extras in requirements.txt; reinstall: pip install -r requirements.txt"
+    requirements = root / "requirements.txt"
+    if (root / "pyproject.toml").exists() and not requirements.exists():
+        return f'pyproject.toml does not require minix: add it (e.g. poetry add "{spec}"), then run minix sync docker.'
+    text = requirements.read_text() if requirements.exists() else ""
+    if text and not text.endswith("\n"):
+        text += "\n"
+    requirements.write_text(f"{text}{spec}\n")
+    created.append("requirements.txt")
+    return "Install the dependencies: pip install -r requirements.txt"
+
+
+def _docker_files(root: Path) -> list[str]:
+    """Generate compose.yaml and Dockerfile, plus compose.override.yaml as a starting point; never overwrite."""
+    existing = [name for name in GENERATED_FILES if (root / name).exists()]
+    if existing:
+        typer.echo(
+            f"kept existing {' and '.join(existing)}: `minix sync docker` replaces them with minix's "
+            "(it shows the changes first)"
+        )
+        return []
+    try:
+        result = docker_plan(root)
+    except DockerLayoutError as exc:
+        typer.echo(f"Docker files not generated: {exc}")
+        return []
+    written = [relative for relative, status in result.apply() if status != "unchanged"]
+    if not (root / OVERRIDE).exists():
+        (root / OVERRIDE).write_text((_TEMPLATE_DIR / OVERRIDE).read_text())
+        written.append(OVERRIDE)
+    return written
 
 
 def _sql_features(drivers: list[str]) -> set[str]:
@@ -270,20 +325,12 @@ def init(
         )
         _write_if_missing(root, relative, content, created)
 
-    # Minix owns compose.yaml and .minix/; Dockerfile and compose.override.yaml are the developer's.
-    # The Compose project is named after the app, so every checkout of it shares one stack. Only a new
-    # project gets compose.override.yaml, as a starting point.
-    try:
-        docker_files = sync_docker(
-            root, features=features, ports=ports, name=compose_project_name(app_name) or "", new_project=True
-        )
-        for relative, status in docker_files:
-            if status == "kept":
-                typer.echo(f"kept existing {relative}")
-            elif status != "unchanged":
-                created.append(relative)
-    except DockerLayoutError as exc:
-        typer.echo(f"Docker files not generated: {exc}")
+    # The minix requirement is the project's one list of minix features: it gets init's, and the
+    # Docker files are generated from it.
+    requirement_note = _ensure_minix_requirement(
+        root, {feature for feature in features if feature in VALID_MINIX_EXTRAS}, render_kw["pip_spec"], created
+    )
+    created.extend(_docker_files(root))
 
     # Agent guidance keeps project text outside its managed block (see `minix sync agents`).
     created.extend(rel for rel, status in sync_project(root) if status != "unchanged")
@@ -300,7 +347,8 @@ def init(
         f"Initialized (APP_NAME={app_name}; db={db_label}; primary={primary}; "
         f"pip={extras_label}; {port_summary}); wrote: {', '.join(created)}"
     )
+    if requirement_note:
+        typer.echo(requirement_note)
     if "rag" in features:
-        typer.echo('Install local dependencies: pip install "minix[rag]"')
         typer.echo("Set your model provider API key in .env.")
     typer.echo('Create the SQL tables: minix db makemigrations -m "initial" && minix db migrate')

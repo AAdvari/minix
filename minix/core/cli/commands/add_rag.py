@@ -12,7 +12,9 @@ from pathlib import Path
 import typer
 from dotenv import dotenv_values
 
-from minix.core.cli.commands.sync_docker import COMPOSE, FEATURES_FILE, LEGACY_FILES, DockerLayoutError
+from minix.core.cli.commands import project_requirements
+from minix.core.cli.commands.sync_docker import COMPOSE, LEGACY_FILES, OLD_MINIX_FILES, DockerLayoutError
+from minix.core.cli.commands.sync_docker import confirm as confirm_docker
 from minix.core.cli.commands.sync_docker import plan as plan_docker
 from minix.core.migrations.scaffold import initialized_connections
 
@@ -121,44 +123,18 @@ def _env_content(source: str, defaults: str) -> str:
     return source.rstrip("\n") + "\n\n" + "\n".join(additions).strip() + "\n"
 
 
-def _with_rag_extra(match: re.Match) -> str:
-    extras = {e.strip() for e in (match.group("extras") or "").split(",") if e.strip()}
-    return f'{match.group("pre")}minix[{",".join(sorted(extras | {"rag"}))}]'
-
-
-def _requirement_content(source: str, pyproject: bool) -> str:
-    """Add the `rag` extra to the minix requirement, keeping its version constraint."""
-    quote = "[\"']" if pyproject else ""
-    pattern = rf"^(?P<pre>[ \t]*{quote})minix(?:\[(?P<extras>[^\]]*)\])?(?=[\s(<>=!~;,\"']|$)"
-    result = re.sub(pattern, _with_rag_extra, source, flags=re.MULTILINE)
-    if pyproject:
-        # Poetry tables: `minix = "^0.3"` or `minix = { version = "^0.3", extras = [...] }`.
-        result = re.sub(
-            r'^(?P<key>[ \t]*minix[ \t]*=[ \t]*)(?P<spec>"[^"\n]*")[ \t]*$',
-            r'\g<key>{ version = \g<spec>, extras = ["rag"] }',
-            result,
-            flags=re.MULTILINE,
-        )
-        table = re.search(r'^[ \t]*minix[ \t]*=[ \t]*\{[^\n]*\}', result, re.MULTILINE)
-        if table and '"rag"' not in table.group(0) and "'rag'" not in table.group(0):
-            line = table.group(0)
-            if re.search(r"\bextras\s*=\s*\[", line):
-                line = re.sub(r"(\bextras\s*=\s*\[)\s*", r'\1"rag", ', line).replace('"rag", ]', '"rag"]')
-            else:
-                line = re.sub(r"\s*\}$", ', extras = ["rag"] }', line)
-            result = result[:table.start()] + line + result[table.end():]
-        tomllib.loads(result)
-    return result
-
-
-def rag():
+def rag(
+    yes: bool = typer.Option(
+        False, "--yes", "-y", help="Overwrite compose.yaml and Dockerfile without asking (the changes are still shown)."
+    ),
+):
     """Enable RAG in the current project; retain existing settings and secrets.
 
     Requires PostgreSQL as the default database. Adds module registration,
     missing environment settings and the `rag` extra on the minix dependency,
-    and regenerates the Docker files minix owns (compose.yaml, .minix/) with
-    Qdrant and Poppler. The project's own Dockerfile and compose.override.yaml
-    are never edited.
+    and regenerates the Docker files minix owns (compose.yaml, Dockerfile) with
+    Qdrant and Poppler, after showing the changes and asking. compose.override.yaml
+    is never edited.
     """
     root = Path.cwd()
     config_path = root / "config.py"
@@ -166,7 +142,7 @@ def rag():
         typer.echo("No config.py found. Run this command in a Minix project, or use minix init APP_NAME --rag.", err=True)
         raise typer.Exit(code=1)
 
-    docker_files: dict[Path, str] = {}
+    docker_plan = None
     docker_note = None
     requirement_files = []
     has_rag_extra = False
@@ -197,23 +173,28 @@ def rag():
             path = root / name
             if path.exists():
                 text = path.read_text()
-                updated = _requirement_content(text, name == "pyproject.toml")
+                updated = project_requirements.with_extras(text, name == "pyproject.toml", {"rag"})
                 if updated != text:
                     changes[path] = updated
                     requirement_files.append(name)
                 elif re.search(r"minix\[[^\]]*\brag\b", text):
                     has_rag_extra = True
 
-        if any((root / name).exists() for name in (FEATURES_FILE, COMPOSE, *LEGACY_FILES)):
+        # Regenerated from the updated minix extras, in projects that run on minix's Docker files.
+        if any((root / name).exists() for name in (COMPOSE, *OLD_MINIX_FILES, *LEGACY_FILES)):
             try:
-                docker_files = plan_docker(root, add={"rag"})
+                docker_plan = plan_docker(root, sources={name: changes[root / name] for name in requirement_files})
             except DockerLayoutError as exc:
-                # Minix never edits the project's own Docker files; the rest of RAG is still enabled.
+                # The rest of RAG is still enabled.
                 docker_note = str(exc)
-        changes.update(docker_files)
     except (ValueError, SyntaxError, tomllib.TOMLDecodeError) as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(code=1) from exc
+
+    # Asked before anything is written; declining keeps the Docker files as they are.
+    if docker_plan is not None and not confirm_docker(docker_plan, yes=yes):
+        docker_plan = None
+        docker_note = "You kept them as they are; `minix sync docker` regenerates them when you're ready."
 
     written = []
     for path, content in changes.items():
@@ -221,6 +202,8 @@ def rag():
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(content)
             written.append(path.relative_to(root).as_posix())
+    if docker_plan is not None:
+        written += [relative for relative, status in docker_plan.apply() if status != "unchanged"]
     typer.echo("Enabled RAG; wrote: " + ", ".join(written) if written else "RAG is already enabled.")
     if requirement_files:
         typer.echo(f"Added the rag extra in {', '.join(requirement_files)}; reinstall (e.g. poetry lock && poetry install).")
@@ -231,7 +214,7 @@ def rag():
         typer.echo('Create the RAG SQL tables: minix db makemigrations -m "add rag" && minix db migrate')
     else:
         typer.echo('Create the RAG SQL tables: minix db init && minix db makemigrations -m "add rag" && minix db migrate')
-    if docker_files:
+    if docker_plan is not None:
         typer.echo("Start services: docker compose up --build")
     elif docker_note:
         typer.echo(f"Docker files were not updated. {docker_note}")

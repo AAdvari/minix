@@ -38,7 +38,7 @@ def register(app: typer.Typer) -> None:
         help=(
             "Refresh Minix-managed files in a project.\n\n"
             "  minix sync agents [--path PATH] [--check]\n\n"
-            "  minix sync docker [--features postgresql,rag] [--packages minix|project] [--name NAME] [--path PATH] [--check]"
+            "  minix sync docker [--yes] [--path PATH] [--check]"
         ),
         no_args_is_help=True,
     )

@@ -4,10 +4,10 @@
 # services:
 #   celery_worker:
 #     command: celery -A entries.worker.Worker worker --loglevel=info --concurrency=4
-#   minix-base:
+#   app:
 #     build:
 #       args:
-#         PYTHON_VERSION: "3.13"
+#         PYTHON_VERSION: "3.13"   # and the same for celery_worker and celery_beat
 #   my_service:
 #     image: nginx
 #

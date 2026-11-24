@@ -15,7 +15,7 @@ The full flag reference is in the project's `AGENTS.md` (sections `minix init`,
 | `minix add rag` | Enable the built-in RAG module (PostgreSQL projects) |
 | `minix db makemigrations -m "…"` / `minix db migrate` / `minix db check` | Schema migrations for SQL entities |
 | `minix sync agents [--check]` | Refresh this guidance (`AGENTS.md` / `CLAUDE.md` managed blocks, `.claude/skills/minix/`) after upgrading minix |
-| `minix sync docker [--features …] [--packages minix\|project] [--name NAME] [--check]` | Regenerate the Docker files minix owns (`compose.yaml`, `.minix/`) from `.minix/docker.toml`; `--packages project` leaves the Python packages to `Dockerfile` and the lock file |
+| `minix sync docker [--yes] [--check]` | Regenerate the Docker files minix owns (`compose.yaml`, `Dockerfile`) from the minix extras in `pyproject.toml` / `requirements.txt` and `app_name` in `config.py`; shows the changes and asks before overwriting |
 
 ## Recipes
 

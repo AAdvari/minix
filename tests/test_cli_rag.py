@@ -57,9 +57,11 @@ class RagCliTests(unittest.TestCase):
             self.assertEqual(values["LLM_MODEL"], "gpt-4o")
             self.assertEqual(values["EMBEDDING_DIMENSION"], "1536")
             self.assertEqual(values["QDRANT_URL"], "http://localhost:6333")
-        dockerfile = (self.root / ".minix/Dockerfile").read_text()
+        dockerfile = (self.root / "Dockerfile").read_text()
         self.assertIn("poppler-utils", dockerfile)
-        self.assertRegex(dockerfile, r'pip install "minix\[[^\]]*rag[^\]]*\]~=0\.3\.0"')
+        # The image installs the requirement, which now asks for RAG.
+        self.assertIn("pip install -r requirements.txt", dockerfile)
+        self.assertRegex((self.root / "requirements.txt").read_text(), r"minix\[[^\]]*rag[^\]]*\]~=0\.3\.0")
         self.assertNotIn("__BEGIN_", source + dockerfile)
 
     def test_plain_init_keeps_rag_optional(self):
@@ -67,7 +69,7 @@ class RagCliTests(unittest.TestCase):
         self.assertNotIn("RagModule", (self.root / "config.py").read_text())
         self.assertNotIn("LLM_MODEL", (self.root / ".env").read_text())
         self.assertNotIn("qdrant:", (self.root / "compose.yaml").read_text())
-        self.assertNotIn("poppler", (self.root / ".minix/Dockerfile").read_text())
+        self.assertNotIn("poppler", (self.root / "Dockerfile").read_text())
 
     def test_init_rag_enables_dependencies_even_with_no_extras(self):
         self.init("--rag")
@@ -91,7 +93,7 @@ class RagCliTests(unittest.TestCase):
         self.init()
         with (self.root / ".env").open("a") as stream:
             stream.write("\nLLM_MODEL=custom/model\nOPENAI_API_KEY=keep-me\nQDRANT_PORT=7333\n")
-        self.invoke("add", "rag")
+        self.invoke("add", "rag", "--yes")
         env = dotenv_values(self.root / ".env")
         self.assertEqual(env["LLM_MODEL"], "custom/model")
         self.assertEqual(env["OPENAI_API_KEY"], "keep-me")
@@ -100,7 +102,7 @@ class RagCliTests(unittest.TestCase):
         compose = (self.root / "compose.yaml").read_text()
         self.assertIn("  qdrant:", compose)
         self.assertIn("QDRANT_URL: http://qdrant:6333", compose)
-        self.assertIn("poppler-utils", (self.root / ".minix/Dockerfile").read_text())
+        self.assertIn("poppler-utils", (self.root / "Dockerfile").read_text())
         previous = self.snapshot()
         result = self.invoke("add", "rag")
         self.assertIn("already enabled", result.output)
@@ -108,22 +110,32 @@ class RagCliTests(unittest.TestCase):
 
     def test_add_rag_does_not_duplicate_init_dependencies(self):
         self.init("--rag", "--qdrant-port", "7333")
-        docker_files = {name: (self.root / name).read_bytes() for name in ("compose.yaml", ".minix/Dockerfile")}
+        docker_files = {name: (self.root / name).read_bytes() for name in ("compose.yaml", "Dockerfile")}
         self.invoke("add", "rag")
         self.assertEqual({name: (self.root / name).read_bytes() for name in docker_files}, docker_files)
         self.assertEqual((self.root / "compose.yaml").read_text().count("image: qdrant"), 1)
         self.assertEqual(dotenv_values(self.root / ".env")["QDRANT_URL"], "http://localhost:7333")
 
-    def test_add_rag_never_edits_the_projects_own_docker_files(self):
+    def test_add_rag_never_edits_the_override(self):
         self.init()
-        # The developer renames a service and adds their own build step.
         (self.root / "compose.override.yaml").write_text("services:\n  web:\n    image: nginx\n")
-        (self.root / "Dockerfile").write_text("FROM minix-base\nRUN echo custom\n")
-        mine = {name: (self.root / name).read_bytes() for name in ("compose.override.yaml", "Dockerfile")}
-        self.invoke("add", "rag")
-        self.assertEqual({name: (self.root / name).read_bytes() for name in mine}, mine)
+        mine = (self.root / "compose.override.yaml").read_bytes()
+        self.invoke("add", "rag", "--yes")
+        self.assertEqual((self.root / "compose.override.yaml").read_bytes(), mine)
         self.assertIn("  qdrant:", (self.root / "compose.yaml").read_text())
-        self.assertIn("poppler-utils", (self.root / ".minix/Dockerfile").read_text())
+        self.assertIn("poppler-utils", (self.root / "Dockerfile").read_text())
+
+    def test_add_rag_asks_before_overwriting_the_docker_files(self):
+        self.init()
+        docker_files = {name: (self.root / name).read_bytes() for name in ("compose.yaml", "Dockerfile")}
+        result = self.runner.invoke(app, ["add", "rag"], input="n\n")
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertIn("+  qdrant:", result.output)  # the change is shown
+        self.assertIn("Overwrite?", result.output)
+        self.assertIn("You kept them as they are", result.output)
+        self.assertEqual({name: (self.root / name).read_bytes() for name in docker_files}, docker_files)
+        # Everything except Docker is still enabled.
+        self.assertIn('"minix.core.modules.rag.RagModule"', (self.root / "config.py").read_text())
 
     def test_inline_list_comments_and_unicode_survive_without_running_config(self):
         config = self.root / "config.py"
@@ -153,7 +165,7 @@ class RagCliTests(unittest.TestCase):
         (self.root / "docker-compose.yml").write_text("services:\n  app:\n    build: .\n")
         docker_files = {
             name: (self.root / name).read_bytes()
-            for name in ("docker-compose.yml", "compose.yaml", ".minix/Dockerfile", ".minix/docker.toml")
+            for name in ("docker-compose.yml", "compose.yaml", "Dockerfile")
         }
         result = self.invoke("add", "rag")
         self.assertIn("Docker files were not updated", result.output)
@@ -204,7 +216,7 @@ class RagCliTests(unittest.TestCase):
 
     def test_add_rag_requires_and_generates_a_qdrant_api_key(self):
         self.init()
-        self.invoke("add", "rag")
+        self.invoke("add", "rag", "--yes")
         key = dotenv_values(self.root / ".env")["QDRANT_API_KEY"]
         self.assertRegex(key, r"^[0-9a-f]{48}$")
         self.assertEqual(dotenv_values(self.root / ".env.example")["QDRANT_API_KEY"], "change-me")
@@ -222,7 +234,7 @@ class RagCliTests(unittest.TestCase):
         self.init()
         with (self.root / ".env").open("a") as stream:
             stream.write("\nQDRANT_API_KEY=keep-me\n")
-        result = self.invoke("add", "rag")
+        result = self.invoke("add", "rag", "--yes")
         env = dotenv_values(self.root / ".env")
         # Compose finds compose.yaml and compose.override.yaml by itself.
         self.assertNotIn("COMPOSE_FILE", env)

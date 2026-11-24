@@ -90,7 +90,6 @@ include = [
     "minix/core/conf/project_template/Dockerfile",
     "minix/core/conf/project_template/compose.yaml",
     "minix/core/conf/project_template/compose.override.yaml",
-    "minix/core/conf/project_template/.minix/Dockerfile",
     "minix/core/conf/project_template/.dockerignore",
     "minix/core/conf/project_template/AGENTS.md",
     "minix/core/conf/project_template/CLAUDE.md",
