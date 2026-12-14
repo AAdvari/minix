@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session, sessionmaker, scoped_session
 from sqlalchemy import create_engine, text
 import warnings
 from minix.core.connectors.connector import Connector
+from minix.core.connectors.sql_connector.lock import lock_scope
 from minix.core.connectors.sql_connector.transaction import (
     TransactionalSessionProxy,
     active_session,
@@ -27,6 +28,8 @@ class SqlConnectorConfig:
         send_receive_timeout: int = 600,
         pool_timeout: int = 60,
         pool_recycle: int = 3600,
+        pool_size: int = 5,
+        max_overflow: int = 10,
         tcp_keepalive: bool = True,
         compression: bool = True,
         max_execution_time: int = 600,
@@ -49,6 +52,10 @@ class SqlConnectorConfig:
             self.send_receive_timeout = send_receive_timeout
             self.pool_timeout = pool_timeout
             self.pool_recycle = pool_recycle
+            # Connections kept open per engine, and how many more it may open at a peak (closed when returned).
+            # SQLAlchemy's defaults; a project with many connections lowers them so its processes fit the server.
+            self.pool_size = pool_size
+            self.max_overflow = max_overflow
             self.tcp_keepalive = tcp_keepalive
             self.compression = compression
             self.max_execution_time = max_execution_time
@@ -67,6 +74,8 @@ class SqlConnectorConfig:
         self.send_receive_timeout = d.get('send_receive_timeout', 600)
         self.pool_timeout = d.get('pool_timeout', 60)
         self.pool_recycle = d.get('pool_recycle', 3600)
+        self.pool_size = d.get('pool_size', 5)
+        self.max_overflow = d.get('max_overflow', 10)
         self.tcp_keepalive = d.get('tcp_keepalive', True)
         self.compression = d.get('compression', True)
         self.max_execution_time = d.get('max_execution_time', 600)
@@ -85,6 +94,8 @@ class SqlConnectorConfig:
             'send_receive_timeout': self.send_receive_timeout,
             'pool_timeout': self.pool_timeout,
             'pool_recycle': self.pool_recycle,
+            'pool_size': self.pool_size,
+            'max_overflow': self.max_overflow,
             'tcp_keepalive': self.tcp_keepalive,
             'compression': self.compression,
             'max_execution_time': self.max_execution_time,
@@ -142,6 +153,8 @@ class SqlConnector(Connector):
             pool_pre_ping=True,
             pool_recycle=cfg.pool_recycle,
             pool_timeout=cfg.pool_timeout,
+            pool_size=cfg.pool_size,
+            max_overflow=cfg.max_overflow,
             connect_args=connect_args,
         )
 
@@ -244,6 +257,28 @@ class SqlConnector(Connector):
         """
         with transaction_scope(self) as session:
             yield session
+
+    @contextmanager
+    def lock(self, name: str, wait: bool = True) -> Iterator[bool]:
+        """Hold a named lock for the block, shared by every process using this database (PostgreSQL or MySQL).
+
+        Yields whether it was taken: with ``wait=False`` it isn't when someone else holds it. Not re-entrant:
+        taking the same lock again inside the block waits forever. Holds one pooled connection for the block.
+
+        Prefer the short form ``sql_lock()`` from ``minix.core.connectors`` when using the default registry
+        connector.
+
+        Example::
+
+            with connector.lock(f"chat-{chat_id}"):
+                ...  # one at a time per chat
+
+            with connector.lock(f"chat-{chat_id}", wait=False) as taken:
+                if not taken:
+                    return  # someone else is on it
+        """
+        with lock_scope(self.engine, name, wait) as taken:
+            yield taken
 
     def execute_raw(self, sql: str, params: dict | None = None):
         """Execute one raw SQL statement (bound params) in its own transaction."""

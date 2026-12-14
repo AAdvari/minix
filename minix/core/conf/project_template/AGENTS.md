@@ -24,6 +24,7 @@ Minix exposes these CLI entry points (nothing else):
 | `minix -v` / `minix --version` | Print installed Minix version and exit |
 | `minix init APP_NAME` | Scaffold a **new project** in the current directory |
 | `minix init APP_NAME --rag` | Scaffold a project with built-in RAG and Qdrant (requires PostgreSQL) |
+| `minix add auth` | Enable built-in email + password login in an **existing** project |
 | `minix add rag` | Enable built-in RAG in an **existing** PostgreSQL project |
 | `minix add module MODULE_NAME` | Scaffold a **feature module** under `src/modules/<name>/` |
 | `minix add controller\|task\|periodic\|helper\|consumer\|binding [NAME] --module=MODULE` | Add one piece to an **existing** module and wire it in `module.py` |
@@ -32,6 +33,7 @@ Minix exposes these CLI entry points (nothing else):
 | `minix db init` | Recreate `migrations/<connection>/` (`minix init` already creates it) |
 | `minix db current\|history\|heads\|branches\|show\|check\|stamp\|merge\|edit` | Alembic's command of the same name, run for the project's connections |
 | `minix sync agents [--check]` | Refresh the Minix-managed part of `AGENTS.md` / `CLAUDE.md` and `.claude/skills/minix/` after upgrading Minix |
+| `minix sync docker [--yes] [--check]` | Regenerate the Docker files Minix owns (`compose.yaml`, `Dockerfile`) from the minix extras and `config.py`; shows the changes and asks before overwriting |
 
 There is **no** short form like `minix add orders`. Module creation is always:
 
@@ -72,6 +74,10 @@ minix add module <snake_case_name>
     migration that drops a table or column. They change or lose data.
 12. Before finishing a change that touched entities, run `minix db check`; it
     fails when a migration is missing.
+13. **Never edit `compose.yaml` or `Dockerfile`**: Minix regenerates them from the
+    minix extras in `pyproject.toml` / `requirements.txt` and `app_name` in
+    `config.py`. A new service is a new minix extra plus `minix sync docker`; every
+    other Compose change goes in `compose.override.yaml` (merged by service name).
 
 ---
 
@@ -152,14 +158,34 @@ minix init my_app --rag
 
 ---
 
+## `minix add auth`
+
+Run in an existing project with `config.py`. Writes `src/modules/users/` with the
+project's `User(BaseUser, EmailPasswordLogin)` and `UsersModule = auth_module(user=User)`, registers
+`src.modules.users.UsersModule` in `installed_modules`, and adds `SECRET_KEY` (random in
+`.env`), `AUTH_ACCESS_TOKEN_TTL` and `AUTH_REFRESH_TOKEN_TTL` (seconds). Keeps an
+existing users module and existing settings.
+
+```bash
+minix add auth
+minix db makemigrations -m "add auth" && minix db migrate
+```
+
+Add project fields to `User`; list them in `token_claims = ("name",)` to put them in the access token (added to the login mixin's claims, never replacing them) and in `register_fields = ("name",)` to accept them at `POST /auth/register`.
+Claims from other models (not user columns) come from functions: `auth_module(user=User, claims=[org_claims])`, where `org_claims(user)` returns a dict. They run at login and every refresh and may not replace another claim.
+Protect a route with `user: CurrentUser = Depends(get_current_user)`.
+
+---
+
 ## `minix add rag`
 
 Run in an existing project with `config.py` and PostgreSQL as the default database.
-Registers `AuthModule` and `RagModule`, adds missing RAG environment keys while
-preserving existing values, and adds Docker dependencies (the `rag` extra and
-Poppler), and the `rag` extra on the minix requirement in `pyproject.toml` or
-`requirements.txt`. Creates `docker-compose.rag.yml` for Qdrant (keep the base Compose
-file) and sets `COMPOSE_FILE` and a random `QDRANT_API_KEY` in `.env`.
+Registers `ApiKeyModule` and `RagModule`, adds missing RAG environment keys while
+preserving existing values, adds the `rag` extra on the minix requirement in
+`pyproject.toml` or `requirements.txt`, and sets a random `QDRANT_API_KEY` in `.env`.
+Regenerates `compose.yaml` (Qdrant) and `Dockerfile` (Poppler) from the new extra,
+after showing the changes and asking (`--yes` skips the question);
+`compose.override.yaml` is not touched.
 
 ```bash
 minix add rag

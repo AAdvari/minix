@@ -1,0 +1,16 @@
+# Your changes to compose.yaml. Minix never edits this file, and Compose merges it into
+# compose.yaml by service name each time you run `docker compose`. For example:
+#
+# services:
+#   celery_worker:
+#     command: celery -A entries.worker.Worker worker --loglevel=info --concurrency=4
+#   app:
+#     build:
+#       args:
+#         PYTHON_VERSION: "3.13"   # and the same for celery_worker and celery_beat
+#   my_service:
+#     image: nginx
+#
+# To remove a value compose.yaml sets, use !reset, e.g. `ports: !reset []`.
+#
+# The file is optional: delete it while you have no changes; minix won't create it again.

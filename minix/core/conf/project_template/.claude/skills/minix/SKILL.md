@@ -49,6 +49,8 @@ When unsure whether something is generic, ask the developer before writing it.
   through [upstream](references/upstream.md).
 - Call `Base.metadata.create_all()` or hand-write Alembic files — use `minix db`.
   See [cli](references/cli.md).
+- Edit `compose.yaml` or `Dockerfile` — minix regenerates them from the minix extras
+  and `config.py`. Compose changes go in `compose.override.yaml`.
 
 ## Before you finish
 

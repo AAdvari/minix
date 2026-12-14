@@ -61,6 +61,8 @@ def sql_connector_config(
 
     raw = get_connection(settings, "DATABASES", connection)
     port = _pick(raw, "PORT", "port")
+    pool_size = _pick(raw, "POOL_SIZE", "pool_size", default=5)
+    max_overflow = _pick(raw, "MAX_OVERFLOW", "max_overflow", default=10)
     return SqlConnectorConfig(
         username=_pick(raw, "USER", "username", "user"),
         password=_pick(raw, "PASSWORD", "password"),
@@ -68,6 +70,8 @@ def sql_connector_config(
         port=int(port) if port is not None else None,
         database=_pick(raw, "NAME", "DATABASE", "database", "name"),
         driver=_pick(raw, "DRIVER", "driver"),
+        pool_size=int(pool_size),
+        max_overflow=int(max_overflow),
     )
 
 

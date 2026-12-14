@@ -322,6 +322,30 @@ Nested calls on the same connector use SAVEPOINTs. Custom repository methods
 that call `session.commit()` still join the outer unit (`commit` becomes
 `flush` while the transaction is active).
 
+**Named locks** (one at a time, across threads and processes):
+
+When work must not run twice at once, for example two requests on the same chat,
+hold a named lock for it. It is a database lock (a PostgreSQL advisory lock, or
+MySQL's `GET_LOCK`), so every process on the same database sees it, and it is dropped
+if the process dies.
+
+```python
+from minix.core.connectors import sql_lock
+
+with sql_lock(f"chat-{chat_id}"):  # waits until the lock is free
+    ...
+
+with sql_lock(f"chat-{chat_id}", wait=False) as taken:  # doesn't wait
+    if not taken:
+        ...  # someone else holds it
+```
+
+Equivalent long form: `Registry().get(SqlConnector).lock(name)`. The lock is not
+re-entrant: taking the same name again inside the block waits forever. It holds one
+pooled connection for the whole block, so it needs a direct connection (not a
+transaction-mode pooler such as PgBouncer). PostgreSQL and MySQL/MariaDB; other
+databases raise `NotImplementedError`.
+
 #### Qdrant Repository
 
 ```python
@@ -703,20 +727,23 @@ minix init my_app --rag
 minix add rag
 ```
 
-`--rag` enables Qdrant, registers `AuthModule` and `RagModule`, adds model settings
+`--rag` enables Qdrant, registers `ApiKeyModule` and `RagModule`, adds model settings
 to the environment templates, and includes the `rag` extra and Poppler in Docker.
 `--extras rag` also enables RAG. RAG is enabled explicitly rather than inferred
 from installed packages. `--rag --no-extras` still includes the RAG requirements.
 MySQL alone is rejected; when both SQL drivers are selected, PostgreSQL is primary.
 
 `minix add rag` preserves existing settings and secrets, registers missing modules,
-adds missing keys to `.env` and `.env.example`, adds the `rag` extra to the minix
-requirement in `pyproject.toml` (PEP 621 or Poetry) or `requirements.txt`, and updates
-the Dockerfile dependencies. It creates `docker-compose.rag.yml` for Qdrant and the
-app/worker connections, and sets `COMPOSE_FILE` in `.env` so a plain
-`docker compose up --build` loads it. Qdrant requires `QDRANT_API_KEY` (it rejects
-every request when the key is set but empty): `.env` gets a random key and
-`.env.example` a `change-me` placeholder.
+adds missing keys to `.env` and `.env.example`, and adds the `rag` extra to the minix
+requirement in `pyproject.toml` (PEP 621 or Poetry) or `requirements.txt`. The
+[Docker files](#docker-files) minix owns are generated from those extras, so it
+regenerates them: `compose.yaml` gains Qdrant and the app connections, and `Dockerfile`
+gains Poppler. It shows the changes and asks first (`--yes` skips the question; declining
+still enables the rest of RAG). `compose.override.yaml` is never edited. In a project
+still on the old layout (`docker-compose.yml`), Docker files are left alone and the
+command prints how to move. Qdrant requires
+`QDRANT_API_KEY` (it rejects every request when the key is set but empty): `.env` gets
+a random key and `.env.example` a `change-me` placeholder.
 
 Repeated `minix add rag` calls leave the generated files unchanged. Afterwards,
 reinstall (for example `poetry lock && poetry install`), install Poppler for local
@@ -729,7 +756,7 @@ database, add the module to `installed_modules` in `config.py`:
 ```python
 installed_modules: list[str] = Field(
     default_factory=lambda: [
-        "minix.core.modules.auth.AuthModule",
+        "minix.core.modules.api_key.ApiKeyModule",
         "minix.core.modules.rag.RagModule",
     ]
 )
@@ -757,7 +784,7 @@ Base.metadata.create_all(Registry().get(SqlConnector).get_engine())
 Qdrant: the module uses the `default` entry of `qdrant_connections` when there
 is one, and `QDRANT_URL` / `QDRANT_API_KEY` otherwise.
 
-`AuthModule` provides the API keys the RAG routes accept (`X-API-Key`). With
+`ApiKeyModule` provides the API keys the RAG routes accept (`X-API-Key`). With
 `RAG_ACCESS_CONTROL_ENABLED=false` (the default) requests without a key run as
 an anonymous admin; set it to `true` to require a key and enforce the key's role
 (`readonly` may read and query, `user` may also ingest and edit, `admin` may
@@ -792,10 +819,10 @@ also delete collections).
 **How it fits the framework** — it is a regular module: `RagModule` is a
 `BusinessModule` built from one `add_binding(entity, repository, service)` per
 table (collections, documents, chunks, jobs, search requests, query requests)
-plus a controller, exactly like `AuthModule` / `OidcModule`, and everything it
+plus a controller, exactly like `ApiKeyModule` / `OidcModule`, and everything it
 needs (config, chunking, retrieval, document processors) lives inside
 `minix/core/modules/rag/`. It reads the SQL connector from the Registry like any
-repository, authenticates with the `auth` module's API keys, and imports nothing
+repository, authenticates with the `api_key` module's API keys, and imports nothing
 that the rest of minix imports back. Long-running work (ingestion, search,
 query) uses FastAPI background tasks plus persisted job rows, so the module needs
 no Celery broker or Kafka.
@@ -829,9 +856,65 @@ through `provides=` on the paired repository and service.
 
 ---
 
+## Auth Module
+
+`minix.core.modules.auth` is email + password login for your own users, independent of the OIDC and API-key modules. minix ships only an abstract `BaseUser`; each project defines its own `User` and installs the module for it. `minix add auth` does all of that:
+
+```bash
+minix add auth
+minix db makemigrations -m "add auth" && minix db migrate
+```
+
+It writes `src/modules/users/`, registers `src.modules.users.UsersModule` in `installed_modules`, and sets `SECRET_KEY` (which signs the access tokens) and the token lifetimes in `.env`. The generated user is yours to extend:
+
+```python
+class User(BaseUser, EmailPasswordLogin):
+    name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    phone: Mapped[str | None] = mapped_column(String(50), nullable=True)
+
+    token_claims = ("name",)
+    register_fields = ("name", "phone")
+```
+
+The user is built from two parts, both stored in the table `auth_users`:
+
+- `BaseUser` is who the user is: `id`, `is_active`, `created_at` and `updated_at`.
+- A login mixin is how they prove it. `EmailPasswordLogin` adds `email` (unique) and `password`. It is the only login method so far.
+
+`token_claims` lists the fields the access token carries besides the user id. Each class lists only its own fields and minix joins the lists of all of them, so nothing is overridden and the order of the base classes does not matter: the token above carries `email` (from `EmailPasswordLogin`) and `name`. Dates are sent as ISO strings. `register_fields` works the same way for `POST /auth/register`: it accepts `email`, `password` and exactly the listed fields, typed and length-checked from their columns. Fields that are not listed, such as `is_active`, cannot be set at registration. `auth_module()` refuses to start if either list names a field the user does not have.
+
+Claims that are not columns of the user row, such as the organizations a user belongs to, come from claim functions. Each takes the user and returns a dict; they run at login and at every refresh, so the claims are at most one access-token lifetime old. Like `token_claims`, they only add claims and never replace one:
+
+```python
+def org_claims(user) -> dict:
+    return {"org_ids": [seat.org_id for seat in seats_of(user.id)]}
+
+UsersModule = auth_module(user=User, claims=[org_claims])
+```
+
+| Route | Does |
+|---|---|
+| `POST /auth/register` | Create a user (`email`, `password` of at least 8 characters, and the user's `register_fields`) |
+| `POST /auth/login` | Return an access token and a refresh token |
+| `POST /auth/refresh` | Trade a refresh token for new tokens; each refresh token works once |
+| `POST /auth/logout` | Revoke the refresh token |
+| `GET /auth/me` | The user id and the access token's claims |
+
+- **Access token:** an HS256 JWT sent as `Authorization: Bearer …`. It is checked by signature only, without a database lookup, so it stays valid until it expires.
+- **Refresh token:** a random string, stored as a SHA-256 hash. It is rotated on every use; reusing an old one revokes every token from that login.
+- **Passwords:** PBKDF2-HMAC-SHA256 with 600,000 iterations (Python's standard library).
+- **Protecting your own routes:** add `user: CurrentUser = Depends(get_current_user)`; `user.id` is the user id and `user.claims` holds the token claims.
+
+| Setting | Default | Purpose |
+|---|---|---|
+| `AUTH_ACCESS_TOKEN_TTL` | `900` (15 minutes) | Lifetime of an access token, in seconds |
+| `AUTH_REFRESH_TOKEN_TTL` | `2592000` (30 days) | Lifetime of a refresh token, in seconds |
+
+---
+
 ## OIDC Module
 
-`minix.core.modules.oidc` is a standalone OpenID Connect module (it does not depend on the core `auth` module): authorization-code login with a signed session cookie, bearer-token validation against the IdP's JWKS, role mapping, tenant resolution, a token client and a login hook. Add `OidcModule` to `INSTALLED_MODULES` and set at least `OIDC_ISSUER` and `OIDC_CLIENT_ID`.
+`minix.core.modules.oidc` is a standalone OpenID Connect module (it does not depend on the `auth` or `api_key` modules): authorization-code login with a signed session cookie, bearer-token validation against the IdP's JWKS, role mapping, tenant resolution, a token client and a login hook. Add `OidcModule` to `INSTALLED_MODULES` and set at least `OIDC_ISSUER` and `OIDC_CLIENT_ID`.
 
 | Setting | Default | Purpose |
 |---|---|---|
@@ -898,8 +981,8 @@ Values come from the environment / `.env`, with defaults on the `Settings` class
 minix init my_project
 ```
 
-This creates `config.py`, `.env`, `.env.example`, `Dockerfile`,
-`docker-compose.yml`, and `entries/`. The name argument sets `app_name`;
+This creates `config.py`, `.env`, `.env.example`, the [Docker files](#docker-files),
+and `entries/`. The name argument sets `app_name`;
 optional `--*-port` flags set Docker / env port defaults.
 `.env` includes `MINIX_SETTINGS_MODULE=config`.
 
@@ -947,7 +1030,7 @@ Maps wired automatically: ``DATABASES``, ``OBJECT_STORAGES``,
 Modules are listed in ``INSTALLED_MODULES`` as dotted paths::
 
     INSTALLED_MODULES = [
-        "minix.core.modules.auth.AuthModule",
+        "minix.core.modules.api_key.ApiKeyModule",
         "src.modules.example.ExampleModule",
     ]
 
@@ -1070,6 +1153,7 @@ minix add module --help
 |------|---------|
 | New project in cwd | `minix init APP_NAME` |
 | New project with RAG | `minix init APP_NAME --rag` |
+| Enable built-in auth (email + password login) in an existing project | `minix add auth` |
 | Enable built-in RAG in an existing project | `minix add rag` |
 | Set up migrations (once per project) | `minix db init` |
 | Generate a migration from entity changes | `minix db makemigrations -m "message"` |
@@ -1078,6 +1162,7 @@ minix add module --help
 | New feature module | `minix add module MODULE_NAME` |
 | Add to existing module | `minix add controller\|task\|periodic\|helper\|consumer\|binding [NAME] --module=MODULE` |
 | Refresh coding-agent guidance | `minix sync agents` (`--check` to verify) |
+| Regenerate the Docker files minix owns | `minix sync docker` (`--check` to verify) |
 | Version | `minix -v` / `minix --version` |
 
 ### Global options
@@ -1139,8 +1224,10 @@ installs the engines you selected.
 | `.env.example` | Documented env keys with copy instructions (commit this) |
 | `.env` | Local overrides without the copy header (gitignored) |
 | `.gitignore` | Python / IDE / dotenv ignores |
-| `Dockerfile` | App image (`pip install "minix~=X.Y.Z"` / extras from PyPI) |
-| `docker-compose.yml` | PostgreSQL or MySQL, Redis, MinIO, API, Celery; optional Qdrant / ClickHouse / MLflow |
+| `requirements.txt` | `minix[…]~=X.Y.Z`, when the project has no minix requirement yet; the Docker files are generated from its extras |
+| `compose.yaml` | **Minix-owned.** PostgreSQL or MySQL, Redis, MinIO, API, Celery; optional Qdrant / ClickHouse / MLflow |
+| `Dockerfile` | **Minix-owned.** The app image: system packages, then the Python packages from your requirement file |
+| `compose.override.yaml` | **Yours, optional.** Your Compose changes, merged into `compose.yaml` by service name; delete it while you have none |
 | `.dockerignore` | Build context excludes |
 | `AGENTS.md` | Rules for AI coding agents (CLI, decision flow, upstream-first) inside a Minix-managed block |
 | `CLAUDE.md` | Imports `AGENTS.md` for Claude Code; add project rules below the managed block |
@@ -1157,19 +1244,29 @@ installs the engines you selected.
 **Behavior:**
 
 - Fails with exit code `1` if `config.py` or `settings.py` already exists.
-- Existing optional files (`.env`, `.gitignore`, Docker files, `entries/`) are kept
-  (`.env` only gains `MINIX_SETTINGS_MODULE` when missing).
-- Port flags bake defaults into `Dockerfile`, `docker-compose.yml`, `.env`, and `config.py`.
+- Existing optional files (`.env`, `.gitignore`, `compose.override.yaml`, `entries/`)
+  are kept (`.env` only gains `MINIX_SETTINGS_MODULE` when missing). An existing
+  `compose.yaml` or `Dockerfile` is never overwritten: no Docker files are generated, and
+  `minix sync docker` replaces them after showing the changes. Next to an old
+  `docker-compose.yml`, no Docker files are generated (see [Docker files](#docker-files)).
+- The minix requirement gains the chosen extras: the first of `pyproject.toml` and
+  `requirements.txt` that requires minix is updated, otherwise `requirements.txt` gets
+  `minix[…]~=X.Y.Z`. A `pyproject.toml` without minix is not edited; add minix to it and
+  run `minix sync docker`.
+- Port flags set the ports in `.env`, `.env.example` and `config.py`; Compose reads them
+  from `.env`.
+- The Compose project is named after `APP_NAME` (lowercased, e.g. `my-project`), so
+  every checkout of the project shares one stack.
 - **SQL choice** (one or more) selects compose services, pip extras
   (`minix[postgresql]` / `minix[mysql]`), Dockerfile client libs, and
   `DATABASES` entries. If both are selected, PostgreSQL is the primary
   `default` connection and MySQL is registered as `DATABASES["mysql"]`.
 - **Optional extras:** Non-SQL extras can still be inferred from the current
   environment (e.g. `minix[vdb]`). Override with `--extras …` or `--no-extras`.
-- **Version pin:** The Dockerfile uses a compatible release on the installed minor
-  (e.g. ``minix~=0.2.3`` → latest ``0.2.x`` ≥ ``0.2.3``, not ``0.3``), capped to
-  the newest version **published on PyPI** so a local unreleased build cannot
-  break `docker compose build`. Prefer letting `minix init` manage the pin.
+- **Version pin:** A new `requirements.txt` uses a compatible release on the installed
+  minor (e.g. ``minix~=0.2.3`` → latest ``0.2.x`` ≥ ``0.2.3``, not ``0.3``), capped to
+  the newest version **published on PyPI** so a local unreleased build cannot break
+  `docker compose build`. After that, the pin is yours to change.
 
 ```bash
 minix init my_app
@@ -1189,6 +1286,94 @@ pip install "minix[postgresql]"
 pip install "minix[mysql]"
 pip install "minix[postgresql,mysql]"
 ```
+
+### Docker files
+
+Minix and you never edit the same file. Minix owns `compose.yaml` and `Dockerfile` and
+generates them whole from what the project already declares, so nothing is written down
+twice:
+
+| What | Comes from |
+|------|------------|
+| Services and system packages (PostgreSQL, Qdrant, Poppler, MLflow, …) | The extras of the minix requirement in `pyproject.toml` or `requirements.txt`, e.g. `minix[postgresql,rag]`: the same list pip or Poetry installs |
+| Python packages in the image | `poetry.lock` (with `pyproject.toml`) or `requirements.txt` |
+| Compose project name | `app_name` in `config.py` |
+| Host ports | `.env`, which Compose reads when it runs |
+
+| File | Owner | What it is |
+|------|-------|------------|
+| `compose.yaml` | minix | Databases, Redis, MinIO, the API and Celery services, plus what the extras add (Qdrant for RAG, MLflow for AI, …) |
+| `Dockerfile` | minix | The app image: Python, the system packages the extras need, then the Python packages from your requirement file |
+| `compose.override.yaml` | you | Your changes. Compose loads it when it exists and merges it into `compose.yaml` by service name. Optional: `minix init` creates it as a starting point, and minix never creates it again once you delete it |
+
+To add a service, add the minix extra (`minix add rag` does it for RAG) and run
+`minix sync docker`. Everything else you change goes in `compose.override.yaml`: other
+commands, ports, extra services, the Python version. `!reset` removes a value minix set:
+
+```yaml
+services:
+  celery_worker:
+    command: celery -A entries.worker.Worker worker --loglevel=info --concurrency=4
+  app:
+    build:
+      args:
+        PYTHON_VERSION: "3.13"   # and the same for celery_worker and celery_beat
+    ports: !reset []
+  my_service:
+    image: nginx
+```
+
+For build steps of your own, write your own Dockerfile (say `Dockerfile.local`) and
+point `app`, `celery_worker` and `celery_beat` at it in the override with
+`build: {dockerfile: Dockerfile.local}`.
+
+```bash
+minix sync docker            # regenerate; shows the changes and asks before overwriting
+minix sync docker --yes      # overwrite without asking (the changes are still shown)
+minix sync docker --check    # write nothing; exit 1 if the generated files are stale (CI)
+```
+
+Before minix overwrites `compose.yaml` or `Dockerfile` (`minix sync docker`,
+`minix add rag`), it warns that changes made in them by hand are lost, shows a diff of
+each file, and asks. Without an answer (no terminal, no `--yes`) it changes nothing. It
+also warns when a file was not generated by minix, and when the Compose project name
+changes (Compose then uses new, empty volumes). Creating a missing file needs no
+answer. Run `minix sync docker` after upgrading minix to pick up its new Docker files.
+
+Extras: `postgresql` and/or `mysql` (one is required; PostgreSQL is the default
+connection when both are listed), plus `pgvector`, `vdb`, `clickhouse`, `ai`, `rag`
+(`rag` brings Qdrant).
+
+What the generated stack does for you:
+
+- **One stack per project.** `compose.yaml` sets `name:` from `app_name`, so every
+  checkout of the project, worktrees too, uses the same containers and volumes. `-p`
+  or `COMPOSE_PROJECT_NAME` still override it.
+- **Migrations on start.** When the project has `migrations/`, the `app` service runs
+  `minix db migrate` before uvicorn, retrying while the database starts. Set `command`
+  for `app` in `compose.override.yaml` to start without it.
+- **MinIO** runs Chainguard's build (`cgr.dev/chainguard/minio`), because `minio/minio`
+  no longer publishes updates.
+
+**Moving from `.minix/`** (projects made with minix 0.3.8 or 0.3.9): make sure the
+minix requirement lists the extras `.minix/docker.toml` had (`vdb` comes with `rag`)
+and move anything you added to your `Dockerfile` into `compose.override.yaml` (or your
+own Dockerfile, as above). Then run `minix sync docker`: it shows the changes, replaces
+`Dockerfile` and removes `.minix/`. If `compose.override.yaml` configured `minix-base`,
+move those build args to `app`, `celery_worker` and `celery_beat`. Coming from 0.3.8,
+two more things change in `compose.yaml`:
+
+- The `app` service now migrates before it starts. If your `compose.override.yaml`
+  already sets that `command`, you can drop it.
+- MinIO now runs as uid 65532, so a `minio-data` volume an older `minio/minio`
+  container wrote must be handed over once, or MinIO fails with "file access denied":
+  `docker compose run --rm --no-deps --user root --entrypoint chown minio -R 65532:65532 /data`.
+
+**Moving from `docker-compose.yml`** (projects created before minix owned the Compose
+file, when `minix add rag` patched yours): move what you changed into
+`compose.override.yaml`, delete `docker-compose.yml` and `docker-compose.rag.yml`,
+remove `COMPOSE_FILE` and `COMPOSE_PATH_SEPARATOR` from `.env`, then run
+`minix sync docker`.
 
 ### `minix db`
 

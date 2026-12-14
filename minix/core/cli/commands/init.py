@@ -14,32 +14,25 @@ from minix.core.cli.commands.init_prompts import (
     sql_driver_defaults,
 )
 from minix.core.cli.commands.init_scaffold import (
-    apply_feature_blocks,
+    DEFAULT_PORTS as _DEFAULT_PORTS,
+    VALID_MINIX_EXTRAS,
     minix_pip_install_spec,
+    render_template,
     resolve_minix_extras,
 )
+from minix.core.cli.commands import project_requirements
 from minix.core.cli.commands.agent_guidance import ManagedBlockError
 from minix.core.cli.commands.sync_agents import sync_project
+from minix.core.cli.commands.sync_docker import GENERATED_FILES, OVERRIDE, DockerLayoutError
+from minix.core.cli.commands.sync_docker import plan as docker_plan
 from minix.core.migrations.scaffold import scaffold_connection
 
 _TEMPLATE_DIR = Path(__file__).resolve().parents[2] / "conf" / "project_template"
 _SETTINGS_MODULE_LINE = "MINIX_SETTINGS_MODULE=config"
 
-_DEFAULT_PORTS = {
-    "APP_PORT": 8000,
-    "REDIS_PORT": 6379,
-    "QDRANT_PORT": 6333,
-    "QDRANT_GRPC_PORT": 6334,
-    "OBJECT_STORAGE_PORT": 9000,
-    "OBJECT_STORAGE_CONSOLE_PORT": 9001,
-    "MLFLOW_PORT": 5000,
-}
-
 _OPTIONAL_FILES = (
     ".env.example",
     ".gitignore",
-    "Dockerfile",
-    "docker-compose.yml",
     ".dockerignore",
     "entries/__init__.py",
     "entries/api.py",
@@ -95,6 +88,58 @@ def _write_if_missing(root: Path, relative: str, content: str, created: list[str
     created.append(relative)
 
 
+def _ensure_minix_requirement(root: Path, extras: set[str], spec: str, created: list[str]) -> str | None:
+    """Make the project's minix requirement ask for ``extras``; return what to tell the developer.
+
+    The first of pyproject.toml and requirements.txt that requires minix gains the missing extras. Without
+    one, requirements.txt gets ``spec``; a pyproject.toml without minix is not edited.
+    """
+    requirement = project_requirements.find(root)
+    if requirement is not None:
+        path = root / requirement.file
+        text = path.read_text()
+        updated = project_requirements.with_extras(
+            text, requirement.file == "pyproject.toml", extras - requirement.extras
+        )
+        if updated == text:
+            return None
+        path.write_text(updated)
+        created.append(requirement.file)
+        if requirement.file == "pyproject.toml":
+            return "Added minix extras in pyproject.toml; reinstall (e.g. poetry lock && poetry install)."
+        return "Added minix extras in requirements.txt; reinstall: pip install -r requirements.txt"
+    requirements = root / "requirements.txt"
+    if (root / "pyproject.toml").exists() and not requirements.exists():
+        return f'pyproject.toml does not require minix: add it (e.g. poetry add "{spec}"), then run minix sync docker.'
+    text = requirements.read_text() if requirements.exists() else ""
+    if text and not text.endswith("\n"):
+        text += "\n"
+    requirements.write_text(f"{text}{spec}\n")
+    created.append("requirements.txt")
+    return "Install the dependencies: pip install -r requirements.txt"
+
+
+def _docker_files(root: Path) -> list[str]:
+    """Generate compose.yaml and Dockerfile, plus compose.override.yaml as a starting point; never overwrite."""
+    existing = [name for name in GENERATED_FILES if (root / name).exists()]
+    if existing:
+        typer.echo(
+            f"kept existing {' and '.join(existing)}: `minix sync docker` replaces them with minix's "
+            "(it shows the changes first)"
+        )
+        return []
+    try:
+        result = docker_plan(root)
+    except DockerLayoutError as exc:
+        typer.echo(f"Docker files not generated: {exc}")
+        return []
+    written = [relative for relative, status in result.apply() if status != "unchanged"]
+    if not (root / OVERRIDE).exists():
+        (root / OVERRIDE).write_text((_TEMPLATE_DIR / OVERRIDE).read_text())
+        written.append(OVERRIDE)
+    return written
+
+
 def _sql_features(drivers: list[str]) -> set[str]:
     """Template feature flags for selected SQL engines (+ secondary connection)."""
     features = set(drivers)
@@ -103,28 +148,6 @@ def _sql_features(drivers: list[str]) -> set[str]:
         if driver != primary:
             features.add(f"{driver}_secondary")
     return features
-
-
-def _render(
-    content: str,
-    *,
-    app_name: str,
-    ports: dict[str, int],
-    features: set[str],
-    placeholders: dict[str, str],
-    pip_spec: str | None = None,
-) -> str:
-    rendered = apply_feature_blocks(content, features)
-    rendered = rendered.replace("my_project", app_name)
-    rendered = rendered.replace("__MINIX_PIP_SPEC__", pip_spec or minix_pip_install_spec(features))
-    for key, value in placeholders.items():
-        rendered = rendered.replace(f"__{key}__", value)
-    for key, value in ports.items():
-        rendered = rendered.replace(f"__{key}__", str(value))
-    app_port = ports.get("APP_PORT")
-    if app_port is not None and "\nEXPOSE 8000\n" in rendered:
-        rendered = rendered.replace("\nEXPOSE 8000\n", f"\nEXPOSE {app_port}\n", 1)
-    return rendered
 
 
 def init(
@@ -276,8 +299,8 @@ def init(
         pip_spec=minix_pip_install_spec(features),
     )
 
-    config = _render((_TEMPLATE_DIR / "config.py").read_text(), **render_kw)
-    env_example = _render((_TEMPLATE_DIR / ".env.example").read_text(), **render_kw)
+    config = render_template((_TEMPLATE_DIR / "config.py").read_text(), **render_kw)
+    env_example = render_template((_TEMPLATE_DIR / ".env.example").read_text(), **render_kw)
     env = _env_file_content(env_example)
     # The committed example keeps a placeholder; the local .env gets a real key.
     env = env.replace("QDRANT_API_KEY=change-me\n", f"QDRANT_API_KEY={secrets.token_hex(24)}\n")
@@ -296,11 +319,18 @@ def init(
         created.append(".env")
 
     for relative in _OPTIONAL_FILES:
-        content = _render(
+        content = render_template(
             (_TEMPLATE_DIR / relative).read_text(),
             **render_kw,
         )
         _write_if_missing(root, relative, content, created)
+
+    # The minix requirement is the project's one list of minix features: it gets init's, and the
+    # Docker files are generated from it.
+    requirement_note = _ensure_minix_requirement(
+        root, {feature for feature in features if feature in VALID_MINIX_EXTRAS}, render_kw["pip_spec"], created
+    )
+    created.extend(_docker_files(root))
 
     # Agent guidance keeps project text outside its managed block (see `minix sync agents`).
     created.extend(rel for rel, status in sync_project(root) if status != "unchanged")
@@ -317,7 +347,8 @@ def init(
         f"Initialized (APP_NAME={app_name}; db={db_label}; primary={primary}; "
         f"pip={extras_label}; {port_summary}); wrote: {', '.join(created)}"
     )
+    if requirement_note:
+        typer.echo(requirement_note)
     if "rag" in features:
-        typer.echo('Install local dependencies: pip install "minix[rag]"')
         typer.echo("Set your model provider API key in .env.")
     typer.echo('Create the SQL tables: minix db makemigrations -m "initial" && minix db migrate')

@@ -42,9 +42,9 @@ from minix.core.modules.rag.services import (
 )
 from minix.core.modules.rag.services.match_service import MatchService
 from minix.core.modules.rag.services.access_policy import RoleAccessPolicy, not_found
-from minix.core.modules.auth.dependencies import AuthContext, API_KEY_HEADER
-from minix.core.modules.auth.entities import UserRole
-from minix.core.modules.auth.services import ApiKeyService
+from minix.core.modules.api_key.dependencies import AuthContext, API_KEY_HEADER
+from minix.core.modules.api_key.entities import UserRole
+from minix.core.modules.api_key.services import ApiKeyService
 from minix.core.modules.rag.controllers.schemas import (
     CreateCollectionRequest, CollectionInfo, JobAccepted, JobStatus,
     DocumentDetail, DocumentListResponse,

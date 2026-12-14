@@ -1,6 +1,6 @@
 [project]
 name = "minix"
-version = "0.3.4"
+version = "0.3.10"
 description = "A modular Python framework for backend, AI, and data projects"
 authors = [
     { name = "AmirHossein Advari", email = "amiradvari@gmail.com" }
@@ -18,6 +18,7 @@ dependencies = [
     "dotenv (>=0.9.9,<0.10.0)",
     "celery-redbeat (>= 2.3.2)",
     "authlib (>=1.3,<2.0)",
+    "joserfc (>=1.6,<2.0)",
     "httpx (>=0.27,<0.29)",
     "typer (>=0.12,<1.0)",
     "pydantic-settings (>=2.0,<3.0)",
@@ -87,7 +88,8 @@ include = [
     "minix/core/conf/project_template/.env.example",
     "minix/core/conf/project_template/.gitignore",
     "minix/core/conf/project_template/Dockerfile",
-    "minix/core/conf/project_template/docker-compose.yml",
+    "minix/core/conf/project_template/compose.yaml",
+    "minix/core/conf/project_template/compose.override.yaml",
     "minix/core/conf/project_template/.dockerignore",
     "minix/core/conf/project_template/AGENTS.md",
     "minix/core/conf/project_template/CLAUDE.md",

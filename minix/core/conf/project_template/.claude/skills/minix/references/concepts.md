@@ -65,7 +65,7 @@ Read the source when a detail matters; this page is the map.
           self.add_api_route("/", self.list_orders, methods=["GET"], tags=["Orders"])
   ```
 - Role protection: `protected[UserRole.ADMIN]` on a method,
-  `protected_controller[...]` on a class — `minix/core/modules/auth/dependencies.py`.
+  `protected_controller[...]` on a class — `minix/core/modules/api_key/dependencies.py`.
 
 ## Modules
 
@@ -106,6 +106,15 @@ Read the source when a detail matters; this page is the map.
   with sql_transaction():
       Registry().get(OrderSqlService).save(order)
       Registry().get(InvoiceSqlService).save(invoice)
+  ```
+- **`sql_lock(name, wait=True, connection="default")`** —
+  `minix/core/connectors/sql_connector/lock.py`. A named lock shared by every process
+  on the same PostgreSQL or MySQL database; yields whether it was taken. Not
+  re-entrant. Long form: `Registry().get(SqlConnector).lock(name)`.
+  ```python
+  with sql_lock(f"chat-{chat_id}", wait=False) as taken:
+      if not taken:
+          return  # someone else is on it
   ```
 - **`QdrantConnector`** — `minix/core/connectors/qdrant_connector/connector.py`.
 - **`RedisConnector`** — `minix/core/connectors/redis_connector/redis_connector.py`.
@@ -168,7 +177,10 @@ Read the source when a detail matters; this page is the map.
 
 ## Built-in modules
 
-- **auth** — `minix/core/modules/auth/module.py`. API keys (`X-API-Key`),
+- **auth** — `minix/core/modules/auth/module.py`. Email + password login: JWT access tokens,
+  rotating refresh tokens, `get_current_user` for protected routes. The project owns
+  `User(BaseUser, EmailPasswordLogin)` and installs `auth_module(user=User)`; enable with `minix add auth`.
+- **api_key** — `minix/core/modules/api_key/module.py`. API keys (`X-API-Key`),
   `UserRole`, `protected`, `protected_controller`, `RequireAdmin`.
 - **oidc** — `minix/core/modules/oidc/module.py`. Authorization Code + PKCE login.
 - **rag** — `minix/core/modules/rag/module.py`. Ingestion, chunking, hybrid retrieval,

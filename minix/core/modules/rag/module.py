@@ -21,7 +21,7 @@ from minix.core.modules.rag.controllers import RagController
 # Retrieval-augmented generation module. Needs the `rag` extra
 # (pip install "minix[rag]"), a PostgreSQL SqlConnector and a Qdrant instance
 # (QDRANT_URL, or a QdrantConnector registered at bootstrap). Include alongside
-# the core `auth` module: its API keys authenticate the RAG routes.
+# the `api_key` module: its API keys authenticate the RAG routes.
 RagModule = (
     BusinessModule('rag_module')
         .add_binding(RagCollectionEntity, RagCollectionRepository, RagCollectionService)

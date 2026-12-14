@@ -1,8 +1,8 @@
 from datetime import datetime
 from typing import List
 from minix.core.service import SqlService
-from minix.core.modules.auth.entities import ApiKeyEntity, UserRole
-from minix.core.modules.auth.repositories import ApiKeyRepository
+from minix.core.modules.api_key.entities import ApiKeyEntity, UserRole
+from minix.core.modules.api_key.repositories import ApiKeyRepository
 
 
 class ApiKeyService(SqlService[ApiKeyEntity]):
